@@ -124,4 +124,4 @@ The next development milestone is to extend the order lifecycle with inventory r
 
 The Azure demo environment is not configured for production-level availability. A continuously operated production deployment would require multi-node AKS, availability-zone distribution, horizontal and cluster autoscaling, pod topology constraints, PostgreSQL high availability and tested recovery procedures.
 
-Operational SLOs, alerting, capacity testing and cross-service observability would also require further development.
+Operational SLOs, alerting, further capacity testing and cross-service observability would also require further development.
