@@ -63,7 +63,7 @@ Azure Service Bus provides asynchronous message delivery.
 
 The outbox publisher reads pending events from PostgreSQL and publishes them to Service Bus.
 
-Incoming messages are processing by application background components. Durable inbox records support duplicate-message detection.
+Incoming messages are processed by application background components. Durable inbox records support duplicate-message detection.
 
 Publication failures and message-processing failures are handled separately. Outbox retry state is maintained in PostgreSQL, while Service Bus supports message redelivery and dead-lettering.
 
@@ -104,7 +104,7 @@ The supporting infrastructure includes:
 
 Terraform configurations are maintained in `infra/`.
 
-The Kubernetes deployment configuraion is maintained in `deploy/helm/eurotrade/`.
+The Kubernetes deployment configuration is maintained in `deploy/helm/eurotrade/`.
 
 ---
 
@@ -112,7 +112,7 @@ The Kubernetes deployment configuraion is maintained in `deploy/helm/eurotrade/`
 
 The application can be built and tested locally using the .NET SDK and Docker.
 
-Docker Compose provides a local PostgreSQL instance. An in-memory event bus is available for development and tesing without Azure Service Bus.
+Docker Compose provides a local PostgreSQL instance. An in-memory event bus is available for development and testing without Azure Service Bus.
 
 PostgreSQL integration tests use Testcontainers to exercise database behavior, including transaction rollback and concurrent message processing.
 
