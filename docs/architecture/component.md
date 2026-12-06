@@ -19,7 +19,7 @@ The API handles HTTP requests, authorization and dependency injection. Architect
 
 The `Order` entity represents an order belonging to a tenant, customer and product.
 
-Order creation requires valid indentifiers and a positive quantity. New orders start in the `Pending` state.
+Order creation requires valid identifiers and a positive quantity. New orders start in the `Pending` state.
 
 The domain defines four order statuses: `Pending`, `Confirmed`, `Fulfilled` and `Cancelled`. The current domain implementation supports confirmation of pending orders. Further lifecycle operations remain part of the planned development.
 
@@ -84,7 +84,7 @@ Message publication and database updates are not atomic across PostgreSQL and Se
 
 `AzureServiceBusEventBus` implements message publication through Azure Service Bus.
 
-`AzureServiceBusOrderProcessor` handles incoming Service Bus messages.`InboxMessageStore` maintains durable processing records to support duplicate-message detection.
+`AzureServiceBusOrderProcessor` handles incoming Service Bus messages. `InboxMessageStore` maintains durable processing records to support duplicate-message detection.
 
 An in-memory messaging implementation is available for local development and testing.
 
@@ -94,7 +94,7 @@ The application assumes at-least-once delivery rather than relying on exactly-on
 
 ## 8. Tenant Isolation
 
-`HttpTenantContext` provided tenant information to application services.
+`HttpTenantContext` provides tenant information to application services.
 
 Order authorization is handled through policies defined in `OrderAuthorization`. Tenant-scoped repository operations use the authorized tenant identifier when retrieving data.
 
@@ -104,7 +104,7 @@ Further details are documented in [Tenant Isolation](tenant-isolation.md).
 
 ---
 
-# 9. Observability
+## 9. Observability
 
 OpenTelemetry is configured in the API and used to collect application traces and metrics.
 
@@ -116,9 +116,9 @@ Telemetry can be exported to Azure Monitor and Application Insights.
 
 ---
 
-# 10. Testing
+## 10. Testing
 
-The test suite covers domain rules, application use cases, architecture dependencies, API authorization, tenant, isolation and messaging behavior.
+The test suite covers domain rules, application use cases, architecture dependencies, API authorization, tenant isolation and messaging behavior.
 
 PostgreSQL integration tests use Testcontainers to verify transaction rollback, concurrent outbox processing, order idempotency and inbox concurrency.
 
@@ -128,7 +128,7 @@ See the [Testing Strategy](../testing/strategy.md) for additional details.
 
 ---
 
-# 11. Planned Components
+## 11. Planned Components
 
 Inventory reservation, payment simulation and fulfillment are planned extensions to the current order-processing application.
 
