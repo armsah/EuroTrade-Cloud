@@ -14,10 +14,10 @@ The architecture is designed for production-oriented engineering practices, but 
 
 The application follows Clean Architecture, with four projects organized around distinct responsibilities:
 
-      • Domain contains order entities and business rules.
-      • Application coordinates use cases and defines interfaces.
-      • Infrastructure implements PostgreSQL persistence, messaging and external integrations.
-      • API exposes HTTP endpoints and handles incoming requests.
+- **Domain** contains order entities and business rules.
+- **Application** coordinates use cases and defines interfaces.
+- **Infrastructure** implements PostgreSQL persistence, messaging and external integrations.
+- **API** exposes HTTP endpoints and handles incoming requests.
 
 Dependencies are structured to keep business rules independent of infrastructure. Architecture tests check these boundaries.
 
@@ -49,14 +49,13 @@ Azure Workload Identity and role-based access control provide access to Azure re
 
 The Kubernetes configuration applies container security restrictions, including non-root execution and disabled privilege escalation.
 
-
 ---
 
 ## 5. Deployment and Observability
 
 The Azure deployment uses AKS, PostgreSQL, Service Bus, Azure Container Registry, Key Vault and monitoring resources.
 
-Infrastructure definitions are maintained in infra/, and Kubernetes deployment templates are maintained in deploy/helm/eurotrade/.
+Infrastructure definitions are maintained in `infra/`, and Kubernetes deployment templates are maintained in `deploy/helm/eurotrade/`.
 
 OpenTelemetry suports distributed tracing and application metrics. Trace context is retained across the outbox boundary to help correlate background message publication with the original request.
 
@@ -80,18 +79,10 @@ A continuously operated production deployment would also require additional avai
 
 ## 7. Related Documentation
 
-Component architecture
-
-Container architecture
-
-System context
-
-Tenant isolation
-
-Architecture decisions
-
-Testing strategy
-
-Operational runbooks
-
----
+- [Component architecture](component.md)
+- [Container architecture](container.md)
+- [System context](context.md)
+- [Tenant isolation](tenant-isolation.md)
+- [Architecture decisions](../adr/)
+- [Testing strategy](../testing/strategy.md)
+- [Operational runbooks](../runbooks/overview.md)
