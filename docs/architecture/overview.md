@@ -2,117 +2,96 @@
 
 ## 1. Purpose
 
-EuroTrade Cloud is a production-grade, multi-tenant B2B order and fulfillment platform designed for European business customers.
+EuroTrade Cloud is a multi-tenant B2B order-processing application build with .NET and Azure. It focuses on reliable order persistence, asynchronous messaging, tenant isolation and operational visibility.
 
-The platform demonstrates senior-level application engineering and cloud engineering practices using C#, ASP.NET Core, PostgreSQL, Azure, AKS, Azure Service Bus, infrastructure as code, secure identity, observability, and automated delivery.
+The current implementation centers on order processing. Inventory reservation, payment processing and fulfillment are planned extensions rather than completed services.
 
-The architecture is designed around the following principles:
-
-- Strong tenant isolation
-- Secure API access
-- Reliable asynchronous workflows
-- Transactional consistency
-- Idempotent message processing
-- Observable operations
-- Controlled and repeatable deployments
-- Infrastructure reproducibility
-- Explicit architectural decisions
-- Measurable reliability and performance
+The architecture is designed for production-oriented engineering practices, but the Azure demo environment is cost-optimized and does not procide production-level high availability.
 
 ---
 
-## 2. Business Capabilities
+## 2. Current Architecture
 
-The platform supports the following business capabilities:
+The application follows Clean Architecture, with four projects organized around distinct responsibilities:
 
-- Tenant onboarding and configuration
-- Customer management
-- Product catalog management
-- Order creation and lifecycle management
-- Inventory reservation and release
-- Payment simulation
-- Shipment orchestration
-- Notifications
-- Document generation and storage
-- Audit history
-- Administrative operations
+      • Domain contains order entities and business rules.
+      • Application coordinates use cases and defines interfaces.
+      • Infrastructure implements PostgreSQL persistence, messaging and external integrations.
+      • API exposes HTTP endpoints and handles incoming requests.
 
-The initial implementation will focus on the core order workflow before progressively introducing distributed messaging, cloud infrastructure, security hardening, and operational capabilities.
+Dependencies are structured to keep business rules independent of infrastructure. Architecture tests check these boundaries.
+
+PostgreSQL provides transactiona storage. Azure Service Bus supports asynchronous communication. Terraform provisions Azure resources, while Helm manages Kubernetes deployment configuration.
 
 ---
 
-## 3. Architecture Strategy
+## 3. Order Processing and Messaging
 
-The project will be implemented incrementally.
+Order creation and event publication are coordinated through a transactional outbox.
 
-The initial application will use a modular-monolith architecture with explicit domain and service boundaries. This allows the business capabilities and domain rules to be developed and tested locally without introducing unnecessary distributed-system complexity.
+When an order is created, the application writes the order and its outbox event within the same database transaction. A background publisher subsequently sends pending events to Azure Service Bus.
 
-The target architecture will progressively evolve toward independently deployable services where there is a demonstrated operational, scaling, ownership, or failure-isolation reason for the separation.
+This avoids requiring a distributed transaction between PostgreSQL and the message broker. It does not provide exactly-once delivery: a message can be published more than once if the publisher fails after sending it but before recording completion.
 
-The initial independently deployable service boundaries are:
+Consumers therefore use durable inbox records and idempotent processing to handle duplicate delivery. PostgreSQL concurrency controls protect operations that may be executed simultaneously.
 
-1. Tenant Service
-2. Catalog Service
-3. Order Service
-4. Fulfillment Service
-
-Billing, Notification, and Audit capabilities will initially remain simpler components and will be separated only when their operational or scaling requirements justify independent deployment.
-
-This approach intentionally avoids microservice theater.
+Integration tests exercise transaction rollback, concurrent outbox processing and duplicate-message handling against PostgreSQL.
 
 ---
 
-## 4. Target Architecture
+## 4. Tenant Isolation and Security
 
-The production-reference architecture consists of the following major layers:
+Microsoft Entra ID provides authentication. The application evaluates tenant authorization before accessing tenant-scoped resources.
 
-```text
-                         Internet / Business Clients
-                                  |
-                                  v
-                    +-----------------------------+
-                    | Azure Front Door /          |
-                    | Application Gateway + WAF   |
-                    +-------------+---------------+
-                                  |
-                                  v
-                    +-----------------------------+
-                    | API Management              |
-                    | Optional API governance     |
-                    +-------------+---------------+
-                                  |
-                                  v
-                    +-----------------------------+
-                    | AKS                         |
-                    | Network-restricted cluster  |
-                    +-------------+---------------+
-                                  |
-              +-----------------+-----------------+
-              |                 |                 |
-              v                 v                 v
-        Tenant Service    Catalog Service    Order Service
-                                                  |
-                                                  v
-                                         Fulfillment Service
-                                                  |
-                                  +---------------+---------------+
-                                  |                               |
-                                  v                               v
-                         Azure Service Bus              PostgreSQL
-                         Topics / Queues                Transactional data
-                                  |
-                                  +-----------------------+
-                                  |
-                                  v
-                         Async business workflows
+Tenant ownership is extablished through trusted application context rather than accepting a tenant identifier as proof of access.
 
-                    Supporting Azure Services
-                    -------------------------
-                    Entra ID
-                    Key Vault
-                    Blob Storage
-                    Application Insights
-                    Azure Monitor
-                    Managed Prometheus / Grafana
-                    Azure Container Registry
-```
+Azure Workload Identity and role-based access control provide access to Azure resources without embedding long-lived credentials in application containers. Key Vault supports secret management.
+
+The Kubernetes configuration applies container security restrictions, including non-root execution and disabled privilege escalation.
+
+
+---
+
+## 5. Deployment and Observability
+
+The Azure deployment uses AKS, PostgreSQL, Service Bus, Azure Container Registry, Key Vault and monitoring resources.
+
+Infrastructure definitions are maintained in infra/, and Kubernetes deployment templates are maintained in deploy/helm/eurotrade/.
+
+OpenTelemetry suports distributed tracing and application metrics. Trace context is retained across the outbox boundary to help correlate background message publication with the original request.
+
+Operational monitoring includes outbox publication failures, pending messages, duplicate processing and message processing duration.
+
+The demo infrastructure is intended to be provisioned when needed and removed afterward to limit recurring costs.
+
+---
+
+## 6. Planned Evolution
+
+The next functional milestone is to extend the order lifecycle with inventory reservation, payment processing and fulfillment.
+
+These workflows may require persistent saga state and compensation actions when a multi-step operation cannot complete.
+
+The current application does not need to be split into multiple independently deployed services solely to introduce these capabilities. Service extraction should be considered when scaling, deployment frequency, team ownership or failure isolation provides a practical reason.
+
+A continuously operated production deployment would also require additional availability, recovery, capacity and operational validation.
+
+---
+
+## 7. Related Documentation
+
+Component architecture
+
+Container architecture
+
+System context
+
+Tenant isolation
+
+Architecture decisions
+
+Testing strategy
+
+Operational runbooks
+
+---
