@@ -2,11 +2,11 @@
 
 ## 1. Purpose
 
-EuroTrade Cloud is a multi-tenant B2B order-processing application build with .NET and Azure. It focuses on reliable order persistence, asynchronous messaging, tenant isolation and operational visibility.
+EuroTrade Cloud is a multi-tenant B2B order-processing application built with .NET and Azure. It focuses on reliable order persistence, asynchronous messaging, tenant isolation and operational visibility.
 
 The current implementation centers on order processing. Inventory reservation, payment processing and fulfillment are planned extensions rather than completed services.
 
-The architecture is designed for production-oriented engineering practices, but the Azure demo environment is cost-optimized and does not procide production-level high availability.
+The architecture is designed for production-oriented engineering practices, but the Azure demo environment is cost-optimized and does not provide production-level high availability.
 
 ---
 
@@ -21,7 +21,7 @@ The application follows Clean Architecture, with four projects organized around 
 
 Dependencies are structured to keep business rules independent of infrastructure. Architecture tests check these boundaries.
 
-PostgreSQL provides transactiona storage. Azure Service Bus supports asynchronous communication. Terraform provisions Azure resources, while Helm manages Kubernetes deployment configuration.
+PostgreSQL provides transactional storage. Azure Service Bus supports asynchronous communication. Terraform provisions Azure resources, while Helm manages Kubernetes deployment configuration.
 
 ---
 
@@ -43,7 +43,7 @@ Integration tests exercise transaction rollback, concurrent outbox processing an
 
 Microsoft Entra ID provides authentication. The application evaluates tenant authorization before accessing tenant-scoped resources.
 
-Tenant ownership is extablished through trusted application context rather than accepting a tenant identifier as proof of access.
+Tenant ownership is established through trusted application context rather than accepting a tenant identifier as proof of access.
 
 Azure Workload Identity and role-based access control provide access to Azure resources without embedding long-lived credentials in application containers. Key Vault supports secret management.
 
@@ -57,7 +57,7 @@ The Azure deployment uses AKS, PostgreSQL, Service Bus, Azure Container Registry
 
 Infrastructure definitions are maintained in `infra/`, and Kubernetes deployment templates are maintained in `deploy/helm/eurotrade/`.
 
-OpenTelemetry suports distributed tracing and application metrics. Trace context is retained across the outbox boundary to help correlate background message publication with the original request.
+OpenTelemetry supports distributed tracing and application metrics. Trace context is retained across the outbox boundary to help correlate background message publication with the original request.
 
 Operational monitoring includes outbox publication failures, pending messages, duplicate processing and message processing duration.
 
@@ -69,7 +69,7 @@ The demo infrastructure is intended to be provisioned when needed and removed af
 
 The next functional milestone is to extend the order lifecycle with inventory reservation, payment processing and fulfillment.
 
-These workflows may require persistent saga state and compensation actions when a multi-step operation cannot complete.
+These workflows may require persistent saga state and compensating actions when a multi-step operation cannot complete.
 
 The current application does not need to be split into multiple independently deployed services solely to introduce these capabilities. Service extraction should be considered when scaling, deployment frequency, team ownership or failure isolation provides a practical reason.
 
