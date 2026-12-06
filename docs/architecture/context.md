@@ -2,82 +2,39 @@
 
 ## 1. Purpose
 
-This document defines the system context for EuroTrade Cloud using the C4
-System Context model.
-
-It identifies the people and external systems that interact with the
-EuroTrade Cloud platform and establishes the boundary between the platform
-and its surrounding environment.
+This document describes EuroTrade Cloud from a C4 System Context perspective. It identifies the system boundary, its users and its external dependencies.
 
 ---
 
-## 2. System
+## 2. System Overview
 
-### EuroTrade Cloud
+EuroTrade Cloud is a multi-tenant B2B order-processing application designed for European business customers.
 
-EuroTrade Cloud is a multi-tenant B2B order and fulfillment platform for
-European business customers.
+The current implementation supports order creation, order retrieval, tenant-aware authorization, transactional persistence and asynchronous message processing.
 
-The platform provides:
-
-- Tenant management
-- Customer and product catalog management
-- Order creation and lifecycle management
-- Inventory reservation
-- Payment simulation
-- Shipment orchestration
-- Notifications
-- Document storage
-- Audit history
-- Administrative operations
-
-The platform is responsible for enforcing tenant isolation, authorization,
-business rules, order processing, asynchronous workflows, auditability,
-and operational observability.
+Inventory reservation, payment processing and fulfillment are planned extensions.
 
 ---
 
-## 3. People
+## 3. Users and Operators
 
-### B2B Customer User
+### Business Customer
 
-A user belonging to a business customer.
+An authenticated business customer can create orders and retrieve order information within their authorized tenant.
 
-The user can:
-
-- Browse products
-- Create orders
-- View order status
-- View order history
-- Access permitted business documents
-
-The user's access is restricted to the tenant to which the user belongs.
+Access to order operations is controlled through application authorization policies.
 
 ### Tenant Administrator
 
-An administrator responsible for configuring and managing a business tenant.
+Tenant administration is a planned capability covering tenant configuration, user management and business permissions.
 
-The administrator can:
+Dedicated tenant administration endpoints are not part of the current implementation.
 
-- Manage tenant configuration
-- Manage users and permissions
-- Configure tenant settings
-- Review orders
-- Review operational information
-- Access tenant audit information
+### Platform Operator
 
-### Platform Administrator
+The platform operator manages application deployments, infrastructure configuration and operational monitoring.
 
-An internal platform operator responsible for operating the EuroTrade Cloud
-platform.
-
-The platform administrator can:
-
-- Monitor platform health
-- Investigate failures
-- Review operational events
-- Manage platform-level configuration
-- Execute operational runbooks
+Operational responsibilities include investigating application failures, monitoring message-processing behavior and maintaining the Azure environment.
 
 ---
 
@@ -85,71 +42,68 @@ The platform administrator can:
 
 ### Microsoft Entra ID
 
-Provides authentication and identity information for users accessing
-protected platform functionality.
+Provides authentication and identity information for clients accessing protected API endpoints.
 
-EuroTrade Cloud uses identity information from Microsoft Entra ID while
-performing tenant-aware authorization inside the application.
+Tenant-aware authorization is enforced within the application.
 
-### Email / Webhook Delivery Provider
+### Azure Service Bus
 
-Represents external notification infrastructure used to deliver
-notifications to business customers.
+Provides asynchronous message delivery between application messaging components.
 
-The initial project may simulate this integration rather than connecting
-to a production email provider.
+### Azure Monitor and Application Insights
 
-### External Shipping Provider
-
-Represents a future external shipping integration.
-
-The portfolio implementation will simulate shipment processing rather than
-integrating with a real logistics provider.
+Collect application telemetry and infrastructure metrics used for monitoring and troubleshooting.
 
 ---
 
-## 5. System Context
+## 5. System Context Diagram
 
 ```text
-                    +----------------------+
-                    |   B2B Customer User  |
-                    +----------+-----------+
-                               |
-                               | HTTPS
-                               v
-                    +----------------------+
-                    |                      |
-                    |   EuroTrade Cloud    |
-                    |                      |
-                    | Multi-tenant B2B     |
-                    | Order & Fulfillment  |
-                    | Platform             |
-                    |                      |
-                    +----+-----------+-----+
-                         |           |
-                         |           |
-                         v           v
-              +----------------+  +----------------------+
-              | Microsoft      |  | Email / Webhook      |
-              | Entra ID       |  | Delivery Provider    |
-              +----------------+  +----------------------+
-
-                    +----------------------+
-                    | Tenant Administrator |
-                    +----------+-----------+
-                               |
-                               |
-                               v
-                    +----------------------+
-                    |   EuroTrade Cloud    |
-                    +----------------------+
-
-                    +----------------------+
-                    | Platform Administrator|
-                    +----------+-----------+
-                               |
-                               v
-                    +----------------------+
-                    |   EuroTrade Cloud    |
-                    +----------------------+
+ Business Customer             Platform Operator
+         |                            |
+         | API requests               | Operations
+         v                            v
+ +--------------------------------------------+
+ |                                            |
+ |             EuroTrade Cloud                |
+ |                                            |
+ |     Multi-tenant B2B Order Processing      |
+ |                                            |
+ +--------------------------------------------+
+         |                            |
+         | Authentication             | Telemetry
+         v                            v
+ Microsoft Entra ID             Azure Monitor
 ```
+
+Internal application components, PostgreSQL and messaging infrastructure are described separately in the container architecture.
+
+---
+
+## 6. System Boundary
+
+EuroTrade Cloud is responsible for order validation, tenant authorization, order persistence, reliable event publication and duplicate-message handling.
+
+Authentication is delegated to Microsoft Entra ID. Application hosting, messaging and monitoring rely on Azure infrastructure.
+
+The current system does not integrate with external payment processors, shipping providers or notification delivery services.
+
+---
+
+## 7. Planned Integrations
+
+Future development may introduce inventory management, simulated payment processing, shipment orchestration and customer notifications.
+
+Payment and shipping integrations are intended to demonstrate distributed workflows and compensating operations without requiring real financial or logistics transactions.
+
+These capabilities are not part of the current implementation.
+
+---
+
+## 8. Related Documentation
+
+- [Architecture overview](overview.md)
+- [Container architecture](container.md)
+- [Component architecture](component.md)
+- [Identity architecture](identity.md)
+- [Tenant isolation](tenant-isolation.md)
