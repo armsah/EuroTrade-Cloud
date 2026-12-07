@@ -16,18 +16,14 @@ public sealed class PostgresReadinessHealthCheck(
         try
         {
             await using var dbContext =
-                await dbContextFactory.CreateDbContextAsync(
-                    cancellationToken);
+                await dbContextFactory.CreateDbContextAsync(cancellationToken);
 
-            var canConnect =
-                await dbContext.Database.CanConnectAsync(
-                    cancellationToken);
+            var canConnect = await dbContext.Database.CanConnectAsync(
+                cancellationToken);
 
             return canConnect
-                ? HealthCheckResult.Healthy(
-                    "Database connection is available.")
-                : HealthCheckResult.Unhealthy(
-                    "Database connection is unavailable.");
+                ? HealthCheckResult.Healthy("Database connection is available.")
+                : HealthCheckResult.Unhealthy("Database connection is unavailable.");
         }
         catch (OperationCanceledException)
             when (cancellationToken.IsCancellationRequested)
