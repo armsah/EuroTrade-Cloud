@@ -6,11 +6,9 @@ public sealed class OutboxMessage
 {
     public Guid Id { get; set; }
 
-    public string MessageType { get; set; } =
-        null!;
+    public string MessageType { get; set; } = null!;
 
-    public string Payload { get; set; } =
-        null!;
+    public string Payload { get; set; } = null!;
 
     public DateTimeOffset CreatedAt { get; set; }
 
@@ -26,9 +24,7 @@ public sealed class OutboxMessage
 
     public DateTimeOffset? FailedAt { get; set; }
 
-    // Compatibility alias for existing tests/code.
-    // LastError remains mapped to the existing database
-    // column named "Error".
+    // Retained for compatibility with existing consumers.
     [NotMapped]
     public string? Error
     {
@@ -36,8 +32,6 @@ public sealed class OutboxMessage
         set => LastError = value;
     }
 
-    // W3C distributed-tracing context captured when the
-    // business operation creates the outbox message.
     public string? TraceParent { get; set; }
 
     public string? TraceState { get; set; }
