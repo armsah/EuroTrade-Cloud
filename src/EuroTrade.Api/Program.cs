@@ -7,285 +7,157 @@ using EuroTrade.Application.Orders;
 using EuroTrade.Application.Tenancy;
 using EuroTrade.Infrastructure;
 using EuroTrade.Infrastructure.Health;
+using EuroTrade.Infrastructure.Observability;
 
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Identity.Web;
 
-using EuroTrade.Infrastructure.Observability;
-
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 
-AppContext.SetSwitch(
-    "Azure.Experimental.EnableActivitySource",
-    true);
+AppContext.SetSwitch("Azure.Experimental.EnableActivitySource", true);
 
-var builder =
-    WebApplication.CreateBuilder(args);
+var builder = WebApplication.CreateBuilder(args);
 
-// ============================================================
-// Azure Key Vault
-// ============================================================
+var keyVaultName = builder.Configuration["KeyVault:Name"];
 
-var keyVaultName =
-    builder.Configuration["KeyVault:Name"];
-
-if (!string.IsNullOrWhiteSpace(
-        keyVaultName))
+if (!string.IsNullOrWhiteSpace(keyVaultName))
 {
-    var keyVaultUri =
-        new Uri(
-            $"https://{keyVaultName}.vault.azure.net/");
+    var keyVaultUri = new Uri($"https://{keyVaultName}.vault.azure.net/");
 
     builder.Configuration.AddAzureKeyVault(
         keyVaultUri,
         new DefaultAzureCredential());
 }
 
-// ============================================================
-// Authentication / Authorization
-// ============================================================
+var azureAdSection = builder.Configuration.GetSection("AzureAd");
+var azureAdInstance = azureAdSection["Instance"];
+var azureAdTenantId = azureAdSection["TenantId"];
+var azureAdClientId = azureAdSection["ClientId"];
 
-var azureAdSection =
-    builder.Configuration.GetSection("AzureAd");
-
-var azureAdInstance =
-    azureAdSection["Instance"];
-
-var azureAdTenantId =
-    azureAdSection["TenantId"];
-
-var azureAdClientId =
-    azureAdSection["ClientId"];
-
-var isProduction =
-    builder.Environment.IsProduction();
-
-if (isProduction)
+if (builder.Environment.IsProduction())
 {
-    var missingSettings =
-        new List<string>();
+    var missingSettings = new List<string>();
 
-    if (string.IsNullOrWhiteSpace(
-            azureAdInstance))
-    {
-        missingSettings.Add(
-            "AzureAd:Instance");
-    }
+    if (string.IsNullOrWhiteSpace(azureAdInstance))
+        missingSettings.Add("AzureAd:Instance");
 
-    if (string.IsNullOrWhiteSpace(
-            azureAdTenantId))
-    {
-        missingSettings.Add(
-            "AzureAd:TenantId");
-    }
+    if (string.IsNullOrWhiteSpace(azureAdTenantId))
+        missingSettings.Add("AzureAd:TenantId");
 
-    if (string.IsNullOrWhiteSpace(
-            azureAdClientId))
-    {
-        missingSettings.Add(
-            "AzureAd:ClientId");
-    }
+    if (string.IsNullOrWhiteSpace(azureAdClientId))
+        missingSettings.Add("AzureAd:ClientId");
 
     if (missingSettings.Count > 0)
     {
         throw new InvalidOperationException(
             "Azure AD authentication configuration is incomplete. " +
             "The following settings are required in Production: " +
-            string.Join(
-                ", ",
-                missingSettings) +
-            ".");
+            string.Join(", ", missingSettings) + ".");
     }
 }
 
 var hasAzureAdConfiguration =
-    !string.IsNullOrWhiteSpace(
-        azureAdInstance) &&
-    !string.IsNullOrWhiteSpace(
-        azureAdTenantId) &&
-    !string.IsNullOrWhiteSpace(
-        azureAdClientId);
+    !string.IsNullOrWhiteSpace(azureAdInstance) &&
+    !string.IsNullOrWhiteSpace(azureAdTenantId) &&
+    !string.IsNullOrWhiteSpace(azureAdClientId);
 
 if (hasAzureAdConfiguration)
 {
     builder.Services
-        .AddAuthentication(
-            JwtBearerDefaults.AuthenticationScheme)
+        .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         .AddMicrosoftIdentityWebApi(
             azureAdSection,
-            subscribeToJwtBearerMiddlewareDiagnosticsEvents:
-                true);
+            subscribeToJwtBearerMiddlewareDiagnosticsEvents: true);
 }
 
-builder.Services.AddAuthorization(
-    OrderAuthorization.AddOrderPolicies);
+builder.Services.AddAuthorization(OrderAuthorization.AddOrderPolicies);
 
-// ============================================================
-// Application / Infrastructure
-// ============================================================
-
-builder.Services.AddInfrastructure(
-    builder.Configuration);
-
+builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddHttpContextAccessor();
 
-builder.Services.AddScoped<
-    ITenantContext,
-    HttpTenantContext>();
-
-builder.Services.AddScoped<
-    CreateOrderService>();
-
-builder.Services.AddScoped<
-    GetOrderService>();
-
-// ============================================================
-// Health checks
-// ============================================================
+builder.Services.AddScoped<ITenantContext, HttpTenantContext>();
+builder.Services.AddScoped<CreateOrderService>();
+builder.Services.AddScoped<GetOrderService>();
 
 builder.Services
     .AddHealthChecks()
-
-    // Liveness deliberately checks only whether the
-    // ASP.NET process is alive.
     .AddCheck(
         "self",
-        () =>
-            HealthCheckResult.Healthy(
-                "Application process is alive."),
-        tags:
-            ["live"])
-
-    // Readiness verifies that this API replica can reach
-    // the Orders database.
+        () => HealthCheckResult.Healthy("Application process is alive."),
+        tags: ["live"])
     .AddCheck<PostgresReadinessHealthCheck>(
         "orders-database",
-        failureStatus:
-            HealthStatus.Unhealthy,
-        tags:
-            ["ready"]);
-
-// ============================================================
-// Application Insights / Azure Monitor
-// ============================================================
+        failureStatus: HealthStatus.Unhealthy,
+        tags: ["ready"]);
 
 var applicationInsightsConnectionString =
-    builder.Configuration[
-        "APPLICATIONINSIGHTS_CONNECTION_STRING"]
-    ?? builder.Configuration[
-        "ApplicationInsights:ConnectionString"];
+    builder.Configuration["APPLICATIONINSIGHTS_CONNECTION_STRING"]
+    ?? builder.Configuration["ApplicationInsights:ConnectionString"];
 
 var serviceVersion =
-    typeof(Program)
-        .Assembly
-        .GetName()
-        .Version?
-        .ToString()
-    ?? "unknown";
+    typeof(Program).Assembly.GetName().Version?.ToString() ?? "unknown";
 
-var deploymentEnvironment =
-    builder.Environment.EnvironmentName;
+var deploymentEnvironment = builder.Environment.EnvironmentName;
 
-var openTelemetry =
-    builder.Services
-        .AddOpenTelemetry()
-        .ConfigureResource(
-            resource =>
-                resource
-                    .AddService(
-                        serviceName: "EuroTrade.Api",
-                        serviceVersion: serviceVersion)
-                    .AddAttributes(
-                    [
-                        new KeyValuePair<string, object>(
-                            "deployment.environment.name",
-                            deploymentEnvironment)
-                    ]))
-        .WithTracing(
-            tracing =>
-            {
-                tracing
-                    .AddSource("EuroTrade.Application")
-                    .AddSource("Azure.*")
-                    .AddAspNetCoreInstrumentation()
-                    .AddHttpClientInstrumentation();
-            })
-        .WithMetrics(
-            metrics =>
-            {
-                metrics
-                    .AddMeter(
-                        EuroTradeMetrics.MeterName)
-                    .AddAspNetCoreInstrumentation()
-                    .AddHttpClientInstrumentation()
-                    .AddRuntimeInstrumentation();
-            });
+var openTelemetry = builder.Services
+    .AddOpenTelemetry()
+    .ConfigureResource(resource => resource
+        .AddService(
+            serviceName: "EuroTrade.Api",
+            serviceVersion: serviceVersion)
+        .AddAttributes(
+        [
+            new KeyValuePair<string, object>(
+                "deployment.environment.name",
+                deploymentEnvironment)
+        ]))
+    .WithTracing(tracing =>
+    {
+        tracing
+            .AddSource("EuroTrade.Application")
+            .AddSource("Azure.*")
+            .AddAspNetCoreInstrumentation()
+            .AddHttpClientInstrumentation();
+    })
+    .WithMetrics(metrics =>
+    {
+        metrics
+            .AddMeter(EuroTradeMetrics.MeterName)
+            .AddAspNetCoreInstrumentation()
+            .AddHttpClientInstrumentation()
+            .AddRuntimeInstrumentation();
+    });
 
-if (!string.IsNullOrWhiteSpace(
-        applicationInsightsConnectionString))
+if (!string.IsNullOrWhiteSpace(applicationInsightsConnectionString))
 {
-    openTelemetry.UseAzureMonitorExporter(
-        options =>
-        {
-            options.ConnectionString =
-                applicationInsightsConnectionString;
-        });
+    openTelemetry.UseAzureMonitorExporter(options =>
+    {
+        options.ConnectionString = applicationInsightsConnectionString;
+    });
 }
 
-// ============================================================
-// Build application
-// ============================================================
-
-var app =
-    builder.Build();
-
-// ============================================================
-// Authentication / Authorization middleware
-// ============================================================
+var app = builder.Build();
 
 app.UseAuthentication();
 app.UseAuthorization();
 
-// ============================================================
-// Health endpoints
-// ============================================================
-
-// Liveness:
-// "Is this process alive?"
-//
-// No database, Service Bus, Key Vault or other external
-// dependency is included here.
 app.MapHealthChecks(
     "/health/live",
     new HealthCheckOptions
     {
-        Predicate =
-            registration =>
-                registration.Tags.Contains(
-                    "live")
+        Predicate = registration => registration.Tags.Contains("live")
     });
 
-// Readiness:
-// "Can this replica currently serve application traffic?"
-//
-// PostgreSQL/OrdersDb is part of readiness.
 app.MapHealthChecks(
     "/health/ready",
     new HealthCheckOptions
     {
-        Predicate =
-            registration =>
-                registration.Tags.Contains(
-                    "ready")
+        Predicate = registration => registration.Tags.Contains("ready")
     });
-
-// ============================================================
-// Create order
-// ============================================================
 
 app.MapPost(
     "/api/orders",
@@ -299,61 +171,46 @@ app.MapPost(
                 "Idempotency-Key",
                 out var idempotencyKeyValues) ||
             idempotencyKeyValues.Count != 1 ||
-            string.IsNullOrWhiteSpace(
-                idempotencyKeyValues[0]))
+            string.IsNullOrWhiteSpace(idempotencyKeyValues[0]))
         {
-            return Results.BadRequest(
-                new
-                {
-                    error =
-                        "Idempotency-Key header is required."
-                });
+            return Results.BadRequest(new
+            {
+                error = "Idempotency-Key header is required."
+            });
         }
 
-        var command =
-            new CreateOrderCommand(
-                request.CustomerId,
-                request.ProductId,
-                request.Quantity,
-                idempotencyKeyValues[0]!);
+        var command = new CreateOrderCommand(
+            request.CustomerId,
+            request.ProductId,
+            request.Quantity,
+            idempotencyKeyValues[0]!);
 
         try
         {
-            var result =
-                await service.ExecuteAsync(
-                    command,
-                    cancellationToken);
+            var result = await service.ExecuteAsync(
+                command,
+                cancellationToken);
 
             return Results.Created(
                 $"/api/orders/{result.OrderId}",
                 result);
         }
-        catch (
-            IdempotencyConflictException exception)
+        catch (IdempotencyConflictException exception)
         {
-            return Results.Conflict(
-                new
-                {
-                    error =
-                        exception.Message
-                });
+            return Results.Conflict(new
+            {
+                error = exception.Message
+            });
         }
         catch (ArgumentException exception)
         {
-            return Results.BadRequest(
-                new
-                {
-                    error =
-                        exception.Message
-                });
+            return Results.BadRequest(new
+            {
+                error = exception.Message
+            });
         }
     })
-    .RequireAuthorization(
-        OrderAuthorization.WritePolicy);
-
-// ============================================================
-// Get order
-// ============================================================
+    .RequireAuthorization(OrderAuthorization.WritePolicy);
 
 app.MapGet(
     "/api/orders/{orderId:guid}",
@@ -362,52 +219,30 @@ app.MapGet(
         GetOrderService service,
         CancellationToken cancellationToken) =>
     {
-        var order =
-            await service.ExecuteAsync(
-                orderId,
-                cancellationToken);
+        var order = await service.ExecuteAsync(
+            orderId,
+            cancellationToken);
 
         if (order is null)
         {
-            return Results.NotFound(
-                new
-                {
-                    error =
-                        "Order not found."
-                });
+            return Results.NotFound(new
+            {
+                error = "Order not found."
+            });
         }
 
-        return Results.Ok(
-            new
-            {
-                orderId =
-                    order.Id,
-
-                tenantId =
-                    order.TenantId,
-
-                customerId =
-                    order.CustomerId,
-
-                productId =
-                    order.ProductId,
-
-                quantity =
-                    order.Quantity,
-
-                status =
-                    order.Status.ToString(),
-
-                createdAt =
-                    order.CreatedAt
-            });
+        return Results.Ok(new
+        {
+            orderId = order.Id,
+            tenantId = order.TenantId,
+            customerId = order.CustomerId,
+            productId = order.ProductId,
+            quantity = order.Quantity,
+            status = order.Status.ToString(),
+            createdAt = order.CreatedAt
+        });
     })
-    .RequireAuthorization(
-        OrderAuthorization.ReadPolicy);
-
-// ============================================================
-// Run application
-// ============================================================
+    .RequireAuthorization(OrderAuthorization.ReadPolicy);
 
 app.Run();
 
