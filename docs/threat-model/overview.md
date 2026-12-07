@@ -1,653 +1,167 @@
 # EuroTrade Cloud — Threat Model
 
-## 1. Purpose
+## 1. Overview
 
-This document defines the initial threat model for the EuroTrade Cloud
-multi-tenant B2B order and fulfillment platform.
+This threat model identifies security risks in EuroTrade Cloud, a multi-tenant order-processing application built with ASP.NET Core, PostgreSQL, Azure Service Bus and Azure Kubernetes Service (AKS).
 
-The objective is to identify important security threats, define security
-boundaries, and establish mitigations that will be validated during
-implementation and testing.
+The primary concerns are unauthorized access, tenant data exposure, message tampering, credential compromise and software supply-chain attacks.
 
-The threat model will evolve as the platform architecture becomes more
-detailed.
+The assessment covers the current order-processing implementation. Planned inventory, payment, fulfillment and document services are outside its scope.
 
 ---
 
-## 2. Scope
+## 2. Security Architecture
 
-The threat model covers:
-
-- External clients
-- API edge
-- ASP.NET Core services
-- Microsoft Entra ID authentication
-- Tenant authorization
-- PostgreSQL
-- Azure Service Bus
-- Azure Blob Storage
-- Azure Key Vault
-- AKS
-- Workload Identity
-- GitHub Actions
-- Azure Container Registry
-- Application telemetry
-- Administrative access
-
-The primary security concerns are:
-
-- Authentication
-- Authorization
-- Tenant isolation
-- Data confidentiality
-- Data integrity
-- Secret protection
-- Message security
-- Supply-chain security
-- Infrastructure security
-- Auditability
-- Availability
-
----
-
-## 3. Security Objectives
-
-The platform must:
-
-1. Authenticate users and application identities securely.
-2. Prevent unauthorized access to tenant data.
-3. Prevent cross-tenant data access.
-4. Protect business data in transit and at rest.
-5. Avoid long-lived application secrets.
-6. Protect Azure resources through least-privilege identities.
-7. Prevent unauthorized message processing.
-8. Maintain auditability of security-sensitive operations.
-9. Detect important security events.
-10. Reduce the impact of compromised application components.
-11. Protect the software supply chain.
-12. Support secure and controlled deployments.
-
----
-
-## 4. High-Level Architecture
-
-The security-relevant architecture is:
+The application uses Microsoft Entra ID for API authentication, application-level authorization for tenant access and Azure Workload Identity for access to Azure resources.
 
 ```text
-                         Internet
-                            |
-                            v
-                 Azure Front Door / WAF
-                            |
-                            v
-                    API Management
-                    or API Gateway
-                            |
-                            v
-                 ASP.NET Core Services
-                    /      |      \
-                   /       |       \
-                  v        v        v
-             PostgreSQL  Service   Blob Storage
-                         Bus
-                           |
-                           v
-                    Background Workers
-
-
-       Microsoft Entra ID
-              |
-              v
-       Authentication
-              |
-              v
-       Tenant Authorization
-
-
-       GitHub Actions
-              |
-             OIDC
-              |
-              v
-        Azure Identity
-              |
-              v
-       Azure Resources
-
-
-       AKS Workload
-              |
-              v
-       Workload Identity
-              |
-              v
-       Azure Resources
+Client
+  |
+  | Entra ID access token
+  v
+ASP.NET Core API
+  |
+  | Authorization policy + tenant context
+  v
+Application Services
+  |
+  +----> PostgreSQL
+  |        |
+  |        +----> Transactional Outbox
+  |
+  +----> Azure Service Bus
+             |
+             v
+       Background Consumer
+             |
+             v
+         Durable Inbox
 ```
 
-## 5. Trust Boundaries
+The API and messaging workers currently run within the same application deployment.
 
-The following trust boundaries are identified.
+PostgreSQL and Azure Key Vault use private endpoints in the Azure development environment.
 
-Boundary 1 — External Client to Application
+---
 
-External clients are untrusted.
+## 3. Trust Boundaries
 
-Requests must be authenticated and authorized before accessing
-application resources.
+| Boundary                  | Security requirement                                            |
+| ------------------------- | --------------------------------------------------------------- |
+| Client → API              | Validate authentication tokens, scopes and tenant claims        |
+| API → Application         | Derive tenant context from the authenticated identity           |
+| Application → PostgreSQL  | Enforce tenant-scoped data access and transactional consistency |
+| Application → Service Bus | Restrict broker access and validate supported event types       |
+| Service Bus → Consumer    | Handle invalid messages, retries and duplicate delivery         |
+| AKS → Azure resources     | Use Workload Identity and least-privilege RBAC                  |
+| CI/CD → Release artifacts | Validate builds, dependencies and artifact integrity            |
 
-Boundary 2 — Identity to Application
+These controls protect different boundaries. Authentication alone does not establish authorization to access another tenant's resources.
 
-The application trusts validated Microsoft Entra ID tokens and claims
-only after authentication and token validation.
+---
 
-Authorization must still be performed by the application.
+## 4. Threats and Mitigations
 
-Boundary 3 — Service to Database
+| Threat                          | Implemented mitigation                                               | Remaining risk                                       |
+| ------------------------------- | -------------------------------------------------------------------- | ---------------------------------------------------- |
+| Cross-tenant order access       | Tenant-scoped repository queries and authorization tests             | Application query defects                            |
+| Missing or invalid tenant claim | Authorization policies reject invalid tenant context                 | Incorrect future policy configuration                |
+| Unauthorized API operations     | Separate `Orders.Read` and `Orders.Write` scopes                     | Compromised valid identities                         |
+| Duplicate order creation        | Tenant-scoped idempotency records and database constraints           | Incorrect future business operations                 |
+| Duplicate message processing    | Durable inbox keyed by message identifier                            | Side effects added without idempotency               |
+| Invalid Service Bus messages    | Supported event-type checks and dead-letter handling                 | Malicious but structurally valid events              |
+| Message publication failure     | Transactional outbox, retries and failure logging                    | Permanently failed messages requiring investigation  |
+| Compromised Azure credentials   | Workload Identity and Azure RBAC                                     | Excessive permissions or identity compromise         |
+| Database credential exposure    | Kubernetes Secret for the connection string                          | Secret access and rotation risks                     |
+| Container compromise            | Non-root execution, restricted capabilities and read-only filesystem | Runtime or dependency vulnerabilities                |
+| Vulnerable dependencies         | CodeQL analysis and dependency review in GitHub Actions              | Vulnerabilities not detected by automated scanning   |
+| Release artifact tampering      | SPDX SBOM, SHA-256 checksums and artifact attestations               | Compromised workflow or trusted build environment    |
+| Denial of service               | Kubernetes resource limits, health probes and multiple replicas      | Resource exhaustion and insufficient edge protection |
 
-Services access PostgreSQL through controlled application data-access
-components.
+Mitigations reduce risk but do not guarantee that the associated threat has been eliminated.
 
-Tenant ownership must be enforced at the data-access boundary.
+---
 
-Boundary 4 — Service to Service Bus
+## 5. Tenant Isolation
 
-Messages cross an asynchronous trust boundary.
+The current architecture uses a shared PostgreSQL database with logical tenant isolation.
 
-Consumers must validate message structure, tenant context, authorization
-requirements, and resource ownership.
+Protected API operations require an authenticated principal, the appropriate scope and a valid `tenant_id` claim.
 
-Boundary 5 — Application to Blob Storage
+Tenant context is obtained from the authenticated identity rather than an arbitrary tenant identifier supplied in the request.
 
-Applications must control access to tenant-owned documents.
+Order retrieval filters by both tenant ID and order ID. Automated tests verify that one tenant cannot retrieve another tenant's orders.
 
-Document identifiers must not themselves provide authorization.
+PostgreSQL Row-Level Security is not currently implemented. Tenant isolation therefore depends on consistent authorization and data-access logic.
 
-Boundary 6 — CI/CD to Azure
+---
 
-GitHub Actions must authenticate to Azure using short-lived federated
-identity rather than long-lived credentials.
+## 6. Messaging Security
 
-Boundary 7 — Workload to Azure Resources
+Azure Service Bus uses identity-based authentication through `DefaultAzureCredential`.
 
-AKS workloads must use Workload Identity or another managed identity
-mechanism rather than embedded cloud credentials.
+The publisher sends supported order events with message identifiers and distributed tracing information.
 
-## 6. Assets
+The consumer:
 
-The following assets require protection:
+- Deserializes supported event types.
+- Dead-letters invalid or unsupported events.
+- Records processed message identifiers in the durable inbox.
+- Completes successful messages and abandons processing failures for retry.
 
-Asset Security Concern
-Tenant data Confidentiality and isolation
-Customer data Confidentiality
-Product catalog Confidentiality and integrity
-Orders Integrity and confidentiality
-Inventory information Integrity and availability
-Payment simulation data Integrity and confidentiality
-Shipment information Integrity
-Documents Confidentiality
-Audit records Integrity and auditability
-Authentication tokens Confidentiality
-Azure credentials Confidentiality
-Service Bus messages Integrity and confidentiality
-Database credentials Confidentiality
-Application configuration Confidentiality and integrity
-Container images Supply-chain integrity
-Infrastructure configuration Integrity
-CI/CD workflows Integrity
-Logs and telemetry Confidentiality and integrity
+The current `OrderCreated` consumer records receipt of the event. It does not independently verify the event's tenant ownership against the originating order.
 
-## 7. Threat Actors
+Future consumers that modify tenant-owned business records must validate the relationship between the event, tenant and target resource before applying changes.
 
-External Attacker
+Broker permissions should remain limited to the operations required by each workload.
 
-An unauthenticated or malicious external user attempting to access
-application resources.
+---
 
-Compromised Tenant User
+## 7. Infrastructure and Supply-Chain Security
 
-A legitimate tenant user whose account has been compromised.
+The Azure deployment uses AKS, Azure Container Registry, PostgreSQL, Key Vault and Service Bus.
 
-Malicious Tenant User
+Implemented infrastructure controls include:
 
-A tenant user intentionally attempting to access another tenant's data.
+- Azure Workload Identity and RBAC.
+- Private endpoints for PostgreSQL and Key Vault.
+- Non-root containers with restricted Linux capabilities.
+- Read-only container filesystems.
+- Kubernetes readiness and liveness probes.
+- Resource requests and limits.
 
-Compromised Application Component
+GitHub Actions runs automated builds and tests. The security workflow includes CodeQL analysis and dependency review for pull requests.
 
-A service or workload that has been compromised through a vulnerability.
+The release workflow generates an SPDX software bill of materials, checksums and artifact attestations.
 
-Supply-Chain Attacker
+These controls do not establish comprehensive container vulnerability scanning, protected-branch enforcement or continuous security monitoring.
 
-An attacker attempting to compromise source code, dependencies,
-container images, CI/CD workflows, or build infrastructure.
+---
 
-Privileged Administrator
+## 8. Residual Risks and Future Work
 
-A highly privileged identity that could potentially access or modify
-multiple tenants or infrastructure resources.
+The most significant remaining risks are application-level tenant isolation defects, compromised privileged identities, vulnerable dependencies and insufficient operational detection.
 
-## 8. Threat Categories
+Further security work should prioritize:
 
-The threat model considers the following categories:
+- Defense-in-depth database isolation, including evaluating PostgreSQL Row-Level Security.
+- Stronger validation of tenant ownership in message consumers.
+- Explicit authorization and auditing for future administrative operations.
+- Credential rotation and recovery procedures.
+- Rate limiting, edge protection and resource-exhaustion testing.
+- Security alerting, incident response exercises and broader vulnerability assessment.
 
-Spoofing
-Tampering
-Repudiation
-Information disclosure
-Denial of service
-Elevation of privilege
+Security requirements must be reassessed when new business services or data stores are introduced.
 
-These categories are used to structure the security analysis.
+---
 
-## 9. Threats and Mitigations
+## 9. Related Documentation
 
-T01 — Cross-Tenant Data Access
-
-Threat
-
-A user authorized for Tenant A attempts to access data belonging to
-Tenant B.
-
-Potential impact
-
-Confidentiality breach
-Regulatory exposure
-Loss of customer trust
-
-Mitigations
-
-Server-side tenant authorization
-Authorized tenant context
-Tenant-scoped repository queries
-Tenant ownership validation
-Automated cross-tenant authorization tests
-Optional PostgreSQL Row-Level Security as defense in depth
-T02 — Tenant ID Manipulation
-
-Threat
-
-A client modifies a TenantId supplied in an HTTP request.
-
-Potential impact
-
-Unauthorized access to another tenant.
-
-Mitigations
-
-Do not trust client-supplied tenant identifiers
-Validate tenant membership server-side
-Derive tenant context from trusted identity and authorization
-Fail closed when tenant authorization fails
-T03 — Broken Object-Level Authorization
-
-Threat
-
-A user obtains a valid order, document, or customer identifier belonging
-to another tenant and attempts to access it.
-
-Mitigations
-
-Authorize every tenant-scoped resource
-Apply tenant constraints to data queries
-Validate resource ownership
-Add integration and end-to-end authorization tests
-T04 — Stolen Authentication Token
-
-Threat
-
-An attacker obtains a valid authentication token.
-
-Potential impact
-
-Unauthorized access using the victim's identity.
-
-Mitigations
-
-Microsoft Entra ID
-Short-lived access tokens
-Least-privilege authorization
-Strong authentication policies
-Server-side authorization
-Monitoring of suspicious activity
-T05 — Service Bus Message Tampering or Abuse
-
-Threat
-
-A malicious or compromised component attempts to publish or process
-unauthorized messages.
-
-Potential impact
-
-Incorrect business operations or cross-tenant actions.
-
-Mitigations
-
-Azure identity-based access
-Least-privilege Service Bus permissions
-Message validation
-Tenant context validation
-Idempotent consumers
-Dead-letter queues
-Correlation and tracing
-T06 — Duplicate Message Processing
-
-Threat
-
-A business message is delivered or processed more than once.
-
-Potential impact
-
-Duplicate inventory reservations, payments, or shipments.
-
-Mitigations
-
-Durable inbox/idempotency store
-Business operation identifiers
-Idempotent message handlers
-Service Bus duplicate detection where appropriate
-
-Broker-level duplicate detection is not treated as a replacement for
-receive-side idempotency.
-
-T07 — Database Credential Exposure
-
-Threat
-
-Database credentials are committed to source control or exposed through
-application configuration.
-
-Potential impact
-
-Unauthorized database access.
-
-Mitigations
-
-Azure Key Vault where secrets are required
-Managed identity / Workload Identity
-DefaultAzureCredential
-No secrets committed to Git
-Secret scanning
-Least-privilege database access
-T08 — Compromised CI/CD Credentials
-
-Threat
-
-An attacker obtains long-lived deployment credentials.
-
-Potential impact
-
-Unauthorized modification of Azure infrastructure or application
-deployments.
-
-Mitigations
-
-GitHub Actions OIDC
-Federated Azure identity
-Short-lived credentials
-Least-privilege permissions
-Protected branches
-Required reviews for sensitive changes
-T09 — Vulnerable Dependency
-
-Threat
-
-A vulnerable third-party dependency is introduced into the application.
-
-Potential impact
-
-Remote code execution, information disclosure, or privilege escalation.
-
-Mitigations
-
-Dependency scanning
-Automated security checks
-Dependabot or equivalent tooling
-Regular dependency updates
-CI security gates
-T10 — Compromised Container Image
-
-Threat
-
-A malicious or vulnerable container image is deployed to AKS.
-
-Potential impact
-
-Compromise of application workloads or cluster resources.
-
-Mitigations
-
-Build images through controlled CI/CD
-Container vulnerability scanning
-Azure Container Registry
-Image provenance/SBOM
-Minimal base images
-Non-root containers where practical
-Controlled deployment process
-T11 — Secret Exposure in Logs
-
-Threat
-
-Tokens, credentials, personal data, or sensitive configuration are
-written to application logs.
-
-Potential impact
-
-Information disclosure.
-
-Mitigations
-
-Structured logging
-Sensitive-data filtering
-No credential logging
-Secure telemetry configuration
-Log access controls
-T12 — Unauthorized Administrative Access
-
-Threat
-
-A privileged administrator accesses tenant data without appropriate
-authorization or operational justification.
-
-Potential impact
-
-Large-scale confidentiality breach.
-
-Mitigations
-
-Dedicated administrative roles
-Least privilege
-Explicit authorization policies
-Auditable administrative operations
-Monitoring
-Separation of administrative and tenant-user privileges
-T13 — Denial of Service
-
-Threat
-
-An attacker generates excessive requests or causes resource exhaustion.
-
-Potential impact
-
-Reduced availability.
-
-Mitigations
-
-WAF
-Rate limiting
-API protections
-Kubernetes resource limits
-Health probes
-Autoscaling where appropriate
-Monitoring and alerting
-T14 — Insecure Document Access
-
-Threat
-
-A user obtains another tenant's document identifier and attempts to
-retrieve the document.
-
-Potential impact
-
-Confidentiality breach.
-
-Mitigations
-
-Tenant-aware authorization
-Document ownership validation
-Controlled Blob Storage access
-No direct authorization based solely on object identifiers
-T15 — Supply-Chain Compromise
-
-Threat
-
-Source code, dependencies, build actions, or container artifacts are
-compromised.
-
-Potential impact
-
-Malicious code reaching production.
-
-Mitigations
-
-Protected GitHub branches
-Dependency scanning
-Secret scanning
-Code scanning
-SBOM generation
-Container scanning
-Controlled release process
-Minimal CI/CD permissions
-
-## 10. Security Controls
-
-The following controls are planned:
-
-Control Implementation
-Authentication Microsoft Entra ID
-Authorization ASP.NET Core policies/RBAC
-Tenant isolation Server-side tenant context
-Secret management Azure Key Vault
-Azure identity Workload Identity
-CI/CD authentication GitHub Actions OIDC
-Transport security TLS
-Database security PostgreSQL access controls
-Messaging security Azure Service Bus authorization
-Container security Image scanning
-Dependency security Dependency scanning
-Supply-chain security SBOM and controlled builds
-Auditability Audit service/events
-Monitoring OpenTelemetry + Azure Monitor
-Kubernetes security RBAC, network controls, resource limits
-
-## 11. Security Testing
-
-Security controls will be validated through automated and manual testing.
-
-Required tests include:
-
-Cross-tenant access rejection
-Invalid token rejection
-Unauthorized role rejection
-Modified TenantId rejection
-Cross-tenant document access rejection
-Cross-tenant message rejection
-Duplicate message handling
-Missing tenant context rejection
-Secret scanning
-Dependency vulnerability scanning
-Container image scanning
-CI/CD permission validation
-
-Security tests will be implemented progressively under:
-
-tests/
-├── unit/
-├── integration/
-├── architecture/
-└── e2e/
-
-## 12. Residual Risk
-
-The initial implementation uses logical tenant isolation within shared
-application and database infrastructure.
-
-Residual risks include:
-
-Application authorization defects
-Database query mistakes
-Compromised application workloads
-Privileged administrator misuse
-Dependency vulnerabilities
-Cloud service misconfiguration
-
-Defense-in-depth controls will reduce, but cannot completely eliminate,
-these risks.
-
-Higher-isolation deployment models may be evaluated if regulatory,
-contractual, or business requirements change.
-
-## 13. Security Assumptions
-
-The threat model assumes:
-
-Azure platform services are trusted infrastructure dependencies.
-Microsoft Entra ID authentication is correctly configured.
-TLS is used for external communication.
-Production identities follow least-privilege principles.
-Source repositories and CI/CD workflows are protected.
-Operators follow documented security procedures.
-Security-sensitive configuration is not stored in source control.
-
-These assumptions must be revisited as the architecture evolves.
-
-## 14. Implementation Priorities
-
-Security implementation will be progressive.
-
-P1 — Application Foundation
-Tenant context
-Authorization policies
-Tenant-scoped data access
-Cross-tenant tests
-P2 — Azure Integration
-Managed identity
-Workload Identity
-Key Vault
-Service Bus authorization
-P3 — Kubernetes
-AKS RBAC
-Network restrictions
-Pod security controls
-Resource limits
-P4 — CI/CD
-GitHub Actions OIDC
-Secret scanning
-Dependency scanning
-Container scanning
-SBOM
-P5 — Operational Security
-Security telemetry
-Audit events
-Alerts
-Incident runbooks
-Failure testing
-
-## 15. Related Documents
-
-### Architecture
-
-- [Architecture Overview](../architecture/overview.md)
-- [System Context](../architecture/context.md)
-- [Component Architecture](../architecture/component.md)
-- [Non-Functional Requirements](../architecture/nfr.md)
-- [Tenant Isolation Strategy](../architecture/tenant-isolation.md)
-
-### Architecture Decision Records
-
-- [ADR-0001 — AKS vs. Container Apps](../adr/0001-aks-vs-container-apps.md)
-- [ADR-0002 — Azure Service Bus vs. Event Hubs](../adr/0002-service-bus-vs-event-hubs.md)
-- [ADR-0003 — PostgreSQL Database Architecture](../adr/0003-postgresql-database.md)
-- [ADR-0004 — Tenant Isolation Strategy](../adr/0004-tenant-isolation.md)
-
-```
-
-```
+- [Architecture overview](../architecture/overview.md)
+- [Identity architecture](../architecture/identity.md)
+- [Network architecture](../architecture/network.md)
+- [Tenant isolation](../architecture/tenant-isolation.md)
+- [Non-functional requirements](../architecture/nfrs.md)
+- [Testing strategy](../testing/strategy.md)
+- [Operational runbooks](../runbooks/overview.md)
+- [Tenant isolation decision](../adr/0004-tenant-isolation.md)
