@@ -28,17 +28,12 @@ public sealed class AzureServiceBusOrderProcessor(
     private static readonly JsonSerializerOptions JsonOptions =
         new(JsonSerializerDefaults.Web);
 
-    public async Task StartAsync(
-        CancellationToken cancellationToken)
+    public async Task StartAsync(CancellationToken cancellationToken)
     {
-        processor.ProcessMessageAsync +=
-            ProcessMessageAsync;
+        processor.ProcessMessageAsync += ProcessMessageAsync;
+        processor.ProcessErrorAsync += ProcessErrorAsync;
 
-        processor.ProcessErrorAsync +=
-            ProcessErrorAsync;
-
-        await processor.StartProcessingAsync(
-            cancellationToken);
+        await processor.StartProcessingAsync(cancellationToken);
 
         logger.LogInformation(
             "Azure Service Bus order processor started. " +
@@ -46,87 +41,55 @@ public sealed class AzureServiceBusOrderProcessor(
             processor.AutoCompleteMessages);
     }
 
-    public async Task StopAsync(
-        CancellationToken cancellationToken)
+    public async Task StopAsync(CancellationToken cancellationToken)
     {
-        await processor.StopProcessingAsync(
-            cancellationToken);
+        await processor.StopProcessingAsync(cancellationToken);
 
-        processor.ProcessMessageAsync -=
-            ProcessMessageAsync;
+        processor.ProcessMessageAsync -= ProcessMessageAsync;
+        processor.ProcessErrorAsync -= ProcessErrorAsync;
 
-        processor.ProcessErrorAsync -=
-            ProcessErrorAsync;
-
-        logger.LogInformation(
-            "Azure Service Bus order processor stopped.");
+        logger.LogInformation("Azure Service Bus order processor stopped.");
     }
 
-    private async Task ProcessMessageAsync(
-        ProcessMessageEventArgs args)
+    private async Task ProcessMessageAsync(ProcessMessageEventArgs args)
     {
-        var processingStartedAt =
-            Stopwatch.GetTimestamp();
+        var processingStartedAt = Stopwatch.GetTimestamp();
+        var message = args.Message;
+        var cancellationToken = args.CancellationToken;
 
-        var message =
-            args.Message;
+        var parentContext = CreateParentContext(message);
 
-        var cancellationToken =
-            args.CancellationToken;
+        using var activity = EuroTradeActivitySource.Source.StartActivity(
+            "ProcessOrderCreated",
+            ActivityKind.Consumer,
+            parentContext);
 
-        var parentContext =
-            CreateParentContext(
-                message);
-
-        using var activity =
-            EuroTradeActivitySource.Source.StartActivity(
-                "ProcessOrderCreated",
-                ActivityKind.Consumer,
-                parentContext);
-
-        activity?.SetTag(
-            "messaging.system",
-            "azure_service_bus");
-
-        activity?.SetTag(
-            "messaging.destination.name",
-            message.Subject);
-
-        activity?.SetTag(
-            "messaging.message.id",
-            message.MessageId);
-
-        activity?.SetTag(
-            "messaging.operation.type",
-            "process");
+        activity?.SetTag("messaging.system", "azure_service_bus");
+        activity?.SetTag("messaging.destination.name", message.Subject);
+        activity?.SetTag("messaging.message.id", message.MessageId);
+        activity?.SetTag("messaging.operation.type", "process");
 
         try
         {
-            // ================================================
-            // Deserialize / validate
-            // ================================================
-
             object? domainEvent;
 
             try
             {
-                var eventType =
-                    message.ApplicationProperties.TryGetValue(
-                        "eventType",
-                        out var eventTypeValue)
-                            ? eventTypeValue?.ToString()
-                            : message.Subject;
+                var eventType = message.ApplicationProperties.TryGetValue(
+                    "eventType",
+                    out var eventTypeValue)
+                        ? eventTypeValue?.ToString()
+                        : message.Subject;
 
-                domainEvent =
-                    eventType switch
-                    {
-                        nameof(OrderCreated) =>
-                            JsonSerializer.Deserialize<OrderCreated>(
-                                message.Body.ToString(),
-                                JsonOptions),
+                domainEvent = eventType switch
+                {
+                    nameof(OrderCreated) =>
+                        JsonSerializer.Deserialize<OrderCreated>(
+                            message.Body.ToString(),
+                            JsonOptions),
 
-                        _ => null
-                    };
+                    _ => null
+                };
             }
             catch (JsonException exception)
             {
@@ -153,8 +116,7 @@ public sealed class AzureServiceBusOrderProcessor(
             {
                 logger.LogWarning(
                     "Service Bus message {MessageId} contains " +
-                    "an unsupported or missing event type. " +
-                    "Dead-lettering.",
+                    "an unsupported or missing event type. Dead-lettering.",
                     message.MessageId);
 
                 activity?.SetStatus(
@@ -170,23 +132,16 @@ public sealed class AzureServiceBusOrderProcessor(
                 return;
             }
 
-            // ================================================
-            // Process domain event
-            // ================================================
-
             switch (domainEvent)
             {
                 case OrderCreated orderCreated:
-
                     await ProcessOrderCreatedAsync(
                         orderCreated,
                         message,
                         cancellationToken);
-
                     break;
 
                 default:
-
                     logger.LogWarning(
                         "Unsupported deserialized event type " +
                         "{EventType}. Message {MessageId} " +
@@ -201,29 +156,19 @@ public sealed class AzureServiceBusOrderProcessor(
                     await args.DeadLetterMessageAsync(
                         message,
                         "UnsupportedEventType",
-                        $"Unsupported event type: " +
-                        $"{domainEvent.GetType().Name}",
+                        $"Unsupported event type: {domainEvent.GetType().Name}",
                         cancellationToken);
 
                     return;
             }
 
-            // ================================================
-            // Successful settlement
-            // ================================================
+            // Persist the inbox record before completing the broker message.
+            await args.CompleteMessageAsync(message, cancellationToken);
 
-            // Processing and inbox persistence happen before
-            // the message is completed.
-            await args.CompleteMessageAsync(
-                message,
-                cancellationToken);
-
-            activity?.SetStatus(
-                ActivityStatusCode.Ok);
+            activity?.SetStatus(ActivityStatusCode.Ok);
 
             logger.LogInformation(
-                "Service Bus message {MessageId} " +
-                "completed successfully.",
+                "Service Bus message {MessageId} completed successfully.",
                 message.MessageId);
         }
         catch (OperationCanceledException)
@@ -249,23 +194,19 @@ public sealed class AzureServiceBusOrderProcessor(
             {
                 await args.AbandonMessageAsync(
                     message,
-                    cancellationToken:
-                        cancellationToken);
+                    cancellationToken: cancellationToken);
             }
             catch (Exception settlementException)
             {
                 logger.LogError(
                     settlementException,
-                    "Failed to abandon Service Bus message " +
-                    "{MessageId}.",
+                    "Failed to abandon Service Bus message {MessageId}.",
                     message.MessageId);
             }
         }
         finally
         {
-            var elapsed =
-                Stopwatch.GetElapsedTime(
-                    processingStartedAt);
+            var elapsed = Stopwatch.GetElapsedTime(processingStartedAt);
 
             EuroTradeMetrics.MessageProcessingDuration.Record(
                 elapsed.TotalMilliseconds,
@@ -280,54 +221,36 @@ public sealed class AzureServiceBusOrderProcessor(
         ServiceBusReceivedMessage message,
         CancellationToken cancellationToken)
     {
-        using var activity =
-            EuroTradeActivitySource.Source.StartActivity(
-                "HandleOrderCreated");
+        using var activity = EuroTradeActivitySource.Source.StartActivity(
+            "HandleOrderCreated");
 
-        activity?.SetTag(
-            "order.id",
-            orderCreated.OrderId);
-
-        activity?.SetTag(
-            "order.tenant_id",
-            orderCreated.TenantId);
-
-        activity?.SetTag(
-            "order.customer_id",
-            orderCreated.CustomerId);
-
-        activity?.SetTag(
-            "order.product_id",
-            orderCreated.ProductId);
-
-        activity?.SetTag(
-            "order.quantity",
-            orderCreated.Quantity);
+        activity?.SetTag("order.id", orderCreated.OrderId);
+        activity?.SetTag("order.tenant_id", orderCreated.TenantId);
+        activity?.SetTag("order.customer_id", orderCreated.CustomerId);
+        activity?.SetTag("order.product_id", orderCreated.ProductId);
+        activity?.SetTag("order.quantity", orderCreated.Quantity);
 
         logger.LogInformation(
             "OrderCreated event received from Azure Service Bus. " +
             "OrderId: {OrderId}, TenantId: {TenantId}, " +
-            "MessageId: {MessageId}, " +
-            "DeliveryCount: {DeliveryCount}",
+            "MessageId: {MessageId}, DeliveryCount: {DeliveryCount}",
             orderCreated.OrderId,
             orderCreated.TenantId,
             message.MessageId,
             message.DeliveryCount);
 
-        var forceFailure =
-            configuration.GetValue<bool>(
-                "ServiceBus:ForceProcessingFailure");
+        var forceFailure = configuration.GetValue<bool>(
+            "ServiceBus:ForceProcessingFailure");
 
         if (forceFailure)
         {
             throw new InvalidOperationException(
-                "Intentional P6 retry/DLQ test failure.");
+                "Intentional message processing failure for retry testing.");
         }
 
-        var recorded =
-            await RecordInboxMessageAsync(
-                message.MessageId,
-                cancellationToken);
+        var recorded = await RecordInboxMessageAsync(
+            message.MessageId,
+            cancellationToken);
 
         if (!recorded)
         {
@@ -338,8 +261,7 @@ public sealed class AzureServiceBusOrderProcessor(
                     nameof(OrderCreated)));
 
             logger.LogInformation(
-                "Service Bus message {MessageId} " +
-                "was already processed.",
+                "Service Bus message {MessageId} was already processed.",
                 message.MessageId);
         }
     }
@@ -349,8 +271,7 @@ public sealed class AzureServiceBusOrderProcessor(
         CancellationToken cancellationToken)
     {
         await using var dbContext =
-            await dbContextFactory.CreateDbContextAsync(
-                cancellationToken);
+            await dbContextFactory.CreateDbContextAsync(cancellationToken);
 
         return await inboxMessageStore.TryRecordAsync(
             dbContext,
@@ -358,15 +279,13 @@ public sealed class AzureServiceBusOrderProcessor(
             cancellationToken);
     }
 
-    private Task ProcessErrorAsync(
-        ProcessErrorEventArgs args)
+    private Task ProcessErrorAsync(ProcessErrorEventArgs args)
     {
         logger.LogError(
             args.Exception,
             "Azure Service Bus processor error. " +
             "ErrorSource: {ErrorSource}, " +
-            "EntityPath: {EntityPath}, " +
-            "Namespace: {Namespace}",
+            "EntityPath: {EntityPath}, Namespace: {Namespace}",
             args.ErrorSource,
             args.EntityPath,
             args.FullyQualifiedNamespace);
@@ -384,21 +303,18 @@ public sealed class AzureServiceBusOrderProcessor(
             return default;
         }
 
-        var diagnosticId =
-            diagnosticIdValue?.ToString();
+        var diagnosticId = diagnosticIdValue?.ToString();
 
-        if (string.IsNullOrWhiteSpace(
-                diagnosticId))
+        if (string.IsNullOrWhiteSpace(diagnosticId))
         {
             return default;
         }
 
-        var traceState =
-            message.ApplicationProperties.TryGetValue(
-                "TraceState",
-                out var traceStateValue)
-                    ? traceStateValue?.ToString()
-                    : null;
+        var traceState = message.ApplicationProperties.TryGetValue(
+            "TraceState",
+            out var traceStateValue)
+                ? traceStateValue?.ToString()
+                : null;
 
         return ActivityContext.TryParse(
             diagnosticId,
