@@ -23,40 +23,28 @@ public sealed class OrderEventWorker(
     protected override async Task ExecuteAsync(
         CancellationToken stoppingToken)
     {
-        await foreach (
-            var message in eventConsumer.ReadAllAsync(
-                stoppingToken))
+        await foreach (var message in eventConsumer.ReadAllAsync(stoppingToken))
         {
             switch (message)
             {
-                case InMemoryEventBus.InMemoryPublishedEvent
-                    inMemoryEvent:
-
+                case InMemoryEventBus.InMemoryPublishedEvent inMemoryEvent:
                     await ProcessInMemoryEventAsync(
                         inMemoryEvent,
                         stoppingToken);
-
                     break;
 
                 case OrderCreated orderCreated:
-
-                    // Backwards-compatible fallback for direct
-                    // in-memory OrderCreated messages.
                     logger.LogInformation(
                         "OrderCreated event consumed in memory. " +
                         "OrderId: {OrderId}, TenantId: {TenantId}",
                         orderCreated.OrderId,
                         orderCreated.TenantId);
-
                     break;
 
                 default:
-
                     logger.LogWarning(
-                        "Unsupported in-memory event type " +
-                        "{EventType}.",
+                        "Unsupported in-memory event type {EventType}.",
                         message.GetType().Name);
-
                     break;
             }
         }
@@ -66,8 +54,7 @@ public sealed class OrderEventWorker(
         InMemoryEventBus.InMemoryPublishedEvent publishedEvent,
         CancellationToken cancellationToken)
     {
-        if (publishedEvent.Message
-            is not OrderCreated orderCreated)
+        if (publishedEvent.Message is not OrderCreated orderCreated)
         {
             logger.LogWarning(
                 "Unsupported in-memory event type {EventType}.",
@@ -76,11 +63,9 @@ public sealed class OrderEventWorker(
             return;
         }
 
-        var parentContext =
-            default(ActivityContext);
+        var parentContext = default(ActivityContext);
 
-        if (!string.IsNullOrWhiteSpace(
-                publishedEvent.TraceParent))
+        if (!string.IsNullOrWhiteSpace(publishedEvent.TraceParent))
         {
             ActivityContext.TryParse(
                 publishedEvent.TraceParent,
@@ -88,27 +73,15 @@ public sealed class OrderEventWorker(
                 out parentContext);
         }
 
-        using var activity =
-            EuroTradeActivitySource.Source.StartActivity(
-                "ProcessOrderCreated",
-                ActivityKind.Consumer,
-                parentContext);
+        using var activity = EuroTradeActivitySource.Source.StartActivity(
+            "ProcessOrderCreated",
+            ActivityKind.Consumer,
+            parentContext);
 
-        activity?.SetTag(
-            "messaging.system",
-            "in_memory");
-
-        activity?.SetTag(
-            "messaging.message.id",
-            publishedEvent.MessageId);
-
-        activity?.SetTag(
-            "order.id",
-            orderCreated.OrderId);
-
-        activity?.SetTag(
-            "order.tenant_id",
-            orderCreated.TenantId);
+        activity?.SetTag("messaging.system", "in_memory");
+        activity?.SetTag("messaging.message.id", publishedEvent.MessageId);
+        activity?.SetTag("order.id", orderCreated.OrderId);
+        activity?.SetTag("order.tenant_id", orderCreated.TenantId);
 
         logger.LogInformation(
             "OrderCreated event consumed in memory. " +
@@ -118,8 +91,7 @@ public sealed class OrderEventWorker(
             orderCreated.TenantId,
             publishedEvent.MessageId);
 
-        if (string.IsNullOrWhiteSpace(
-                publishedEvent.MessageId))
+        if (string.IsNullOrWhiteSpace(publishedEvent.MessageId))
         {
             logger.LogWarning(
                 "In-memory OrderCreated event {OrderId} " +
@@ -139,8 +111,7 @@ public sealed class OrderEventWorker(
                 publishedEvent.MessageId,
                 cancellationToken);
 
-            activity?.SetStatus(
-                ActivityStatusCode.Ok);
+            activity?.SetStatus(ActivityStatusCode.Ok);
         }
         catch (Exception exception)
         {
@@ -150,8 +121,7 @@ public sealed class OrderEventWorker(
 
             logger.LogError(
                 exception,
-                "Error processing in-memory message " +
-                "{MessageId}.",
+                "Error processing in-memory message {MessageId}.",
                 publishedEvent.MessageId);
 
             throw;
@@ -159,24 +129,21 @@ public sealed class OrderEventWorker(
     }
 
     private async Task RecordInboxMessageAsync(
-       string messageId,
-       CancellationToken cancellationToken)
+        string messageId,
+        CancellationToken cancellationToken)
     {
         await using var dbContext =
-            await dbContextFactory.CreateDbContextAsync(
-                cancellationToken);
+            await dbContextFactory.CreateDbContextAsync(cancellationToken);
 
-        var recorded =
-            await inboxMessageStore.TryRecordAsync(
-                dbContext,
-                messageId,
-                cancellationToken);
+        var recorded = await inboxMessageStore.TryRecordAsync(
+            dbContext,
+            messageId,
+            cancellationToken);
 
         if (!recorded)
         {
             logger.LogInformation(
-                "Inbox message {MessageId} " +
-                "was already processed.",
+                "Inbox message {MessageId} was already processed.",
                 messageId);
         }
     }
