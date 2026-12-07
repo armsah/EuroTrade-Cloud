@@ -10,144 +10,61 @@ Accepted
 
 ## Context
 
-EuroTrade Cloud is a production-reference B2B order and fulfillment
-platform designed to demonstrate application engineering, cloud
-architecture, Kubernetes operations, security, messaging, observability,
-and deployment practices.
+EuroTrade Cloud requires a container hosting platform that supports controlled deployments, workload authentication, health monitoring and application recovery.
 
-The platform requires:
+Azure Kubernetes Service (AKS) and Azure Container Apps were considered.
 
-- Multiple independently deployable C# services.
-- Controlled rolling deployments.
-- Kubernetes health probes.
-- Pod disruption budgets.
-- Separate system and user node pools.
-- Helm-based service deployment.
-- Workload Identity integration.
-- Horizontal scaling.
-- Failure testing.
-- Kubernetes-oriented observability.
-- A deployment model suitable for a portfolio-scale production reference
-  architecture.
-
-Two Azure compute options were considered:
-
-1. Azure Kubernetes Service (AKS)
-2. Azure Container Apps
+The project also aims to demonstrate practical Kubernetes operations, including Helm deployments, resource management, networking and failure recovery.
 
 ## Decision
 
-EuroTrade Cloud will use **Azure Kubernetes Service (AKS)** as the primary
-container orchestration platform.
+Use Azure Kubernetes Service as the primary container orchestration platform.
 
-The initial development environment will use a cost-conscious AKS
-configuration. The architecture will distinguish between the demo
-environment and the higher-capacity production-reference topology.
+Terraform manages the Azure infrastructure, while Helm manages application deployment configuration.
 
-Services will be deployed to AKS using Helm.
-
-## Rationale
-
-AKS provides direct Kubernetes capabilities that align with the project's
-learning and portfolio objectives.
-
-The project specifically needs to demonstrate:
-
-- Kubernetes deployments
-- Services
-- Health probes
-- Pod disruption budgets
-- Node pools
-- Horizontal scaling
-- Helm
-- Workload Identity
-- Kubernetes failure scenarios
-- Controlled rollout strategies
-
-AKS therefore provides stronger evidence for the intended senior-level
-cloud and platform engineering skills.
-
-Azure Container Apps would reduce operational overhead, but it would hide
-or abstract several Kubernetes concepts that this project intentionally
-needs to demonstrate.
+The demonstration environment uses a cost-optimized configuration rather than a highly available production topology.
 
 ## Alternatives Considered
 
 ### Azure Container Apps
 
-Advantages:
+Azure Container Apps provides a managed container platform with lower operational overhead and simpler deployment.
 
-- Lower operational overhead.
-- Simpler application deployment.
-- Managed container platform.
-- Suitable for many HTTP and event-driven workloads.
-
-Disadvantages for this project:
-
-- Less direct Kubernetes operational experience.
-- Less opportunity to demonstrate node pools and Kubernetes primitives.
-- Helm-based Kubernetes deployment would not be the primary deployment
-  model.
-- Provides less evidence of AKS-specific operational skills.
+It is suitable for HTTP APIs and event-driven workloads but abstracts Kubernetes infrastructure and operational controls.
 
 ### Azure Kubernetes Service
 
-Advantages:
+AKS provides direct control over Kubernetes deployments, services, health probes, node pools, resource allocation and scaling.
 
-- Full Kubernetes orchestration.
-- Native support for Helm.
-- Node pool control.
-- Kubernetes-native health and scaling mechanisms.
-- Strong integration with Azure identity and networking.
-- Suitable for the production-reference architecture.
-- Provides meaningful operational and failure-testing scenarios.
+It also supports Helm, Azure Workload Identity and integration with Azure networking and monitoring services.
 
-Disadvantages:
+The additional control comes with greater infrastructure complexity and operational responsibility.
 
-- Higher operational complexity.
-- Higher cost than simpler managed container options.
-- Requires Kubernetes knowledge and operational discipline.
+## Rationale
+
+AKS was selected because Kubernetes deployment and operational behavior are explicit engineering objectives of the project.
+
+The platform allows application health, replica management, container security and recovery behavior to be configured and evaluated directly.
+
+Azure Container Apps remains a viable alternative if reducing operational complexity becomes more important than direct Kubernetes control.
 
 ## Consequences
 
-### Positive
+AKS requires additional infrastructure configuration, security management, monitoring and cost control.
 
-- The project demonstrates practical Kubernetes skills.
-- Helm becomes the standard service deployment mechanism.
-- Kubernetes health and availability mechanisms can be demonstrated.
-- Workload Identity can be integrated with Azure resources.
-- The project can demonstrate controlled rolling deployments.
-- AKS failure and recovery scenarios can be tested.
+The current implementation deploys the ASP.NET Core API and background messaging workers together as a single application.
 
-### Negative
+Independent service deployment may be introduced when scaling, ownership or failure-isolation requirements justify it.
 
-- The project requires additional Kubernetes configuration.
-- AKS introduces more infrastructure and operational complexity.
-- Development resources must be managed carefully to control cost.
+The recorded Kubernetes recovery test restored two Ready application replicas in 12.12 seconds following intentional pod deletion.
 
-## Implementation Notes
-
-The initial architecture will use:
-
-```text
-AKS Cluster
-├── System Node Pool
-└── User Node Pool
-    ├── Tenant Service
-    ├── Catalog Service
-    ├── Order Service
-    └── Fulfillment Service
-```
-
-Services will be packaged and deployed using Helm.
-
-Health checks, readiness probes, liveness probes, resource requests,
-resource limits, and PodDisruptionBudgets will be introduced during the
-AKS implementation phase.
+This demonstrates application recovery under a controlled failure scenario rather than production-level availability.
 
 ## Related Documentation
 
-- `docs/architecture/overview.md`
-- `docs/architecture/context.md`
-- `docs/architecture/component.md`
-- `docs/architecture/nfrs.md`
+- [Architecture overview](../architecture/overview.md)
+- [Container architecture](../architecture/container.md)
+- [Identity architecture](../architecture/identity.md)
+- [Network architecture](../architecture/network.md)
+- [Non-functional requirements](../architecture/nfrs.md)
+- [Infrastructure costs](../cost/overview.md)
