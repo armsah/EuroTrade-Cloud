@@ -20,6 +20,63 @@ The current implementation covers order creation and lifecycle management, Postg
 
 ## 2. What is the architecture?
 
+EuroTrade Cloud follows Clean Architecture within a single deployable .NET application hosted on Azure Kubernetes Service (AKS).
+
+```mermaid
+flowchart TB
+    Client["B2B Business Clients"]
+    Entra["Microsoft Entra ID"]
+
+    Client -->|"Authentication"| Entra
+    Client -->|"Authenticated API requests"| API
+
+    subgraph Azure["Microsoft Azure — West Europe"]
+        subgraph AKS["Azure Kubernetes Service"]
+            subgraph App["EuroTrade Cloud — .NET 10"]
+                API["ASP.NET Core API<br/>Tenant-aware Authorization"]
+                Core["Application and Domain<br/>Order Processing and Business Rules"]
+                Infra["Infrastructure<br/>EF Core and Messaging"]
+                Worker["Background Workers<br/>Outbox Publisher and Message Consumer"]
+
+                API --> Core
+                Core --> Infra
+            end
+        end
+
+        DB[("Azure PostgreSQL<br/>Orders · Outbox · Inbox · Idempotency")]
+        SB["Azure Service Bus<br/>Retries and Dead-lettering"]
+        KV["Azure Key Vault"]
+        ACR["Azure Container Registry"]
+        OBS["Azure Monitor<br/>Application Insights"]
+        WI["Azure Workload Identity"]
+
+        Infra -->|"Transactional persistence via Private Link"| DB
+        Worker <-->|"Outbox and Inbox"| DB
+        Worker -->|"Publish events"| SB
+        SB -->|"Consume events"| Worker
+
+        WI -.->|"Secure resource access"| App
+        App -.->|"Private connectivity"| KV
+        ACR -->|"Container images"| AKS
+        App -.->|"OpenTelemetry"| OBS
+    end
+
+    TF["Terraform"] -.->|"Provision"| Azure
+    Helm["Helm"] -.->|"Deploy"| AKS
+
+    classDef client fill:#F1F5F9,stroke:#64748B,color:#1E293B
+    classDef app fill:#DBEAFE,stroke:#2563EB,color:#1E3A8A
+    classDef data fill:#DCFCE7,stroke:#16A34A,color:#14532D
+    classDef security fill:#FEF3C7,stroke:#D97706,color:#78350F
+    classDef ops fill:#F3E8FF,stroke:#9333EA,color:#581C87
+
+    class Client,TF,Helm client
+    class API,Core,Infra,Worker app
+    class DB,SB data
+    class Entra,WI,KV security
+    class ACR,OBS ops
+```
+
 The application is organized into four layers:
 
 - Domain: business entities and rules.
@@ -65,14 +122,14 @@ OpenTelemetry trace context is preserved in outbox records and restored during m
 
 Application metrics include:
 
-| Metric | Description |
-| --- | --- |
-| `orders_created_total` | Successfully created orders |
-| `outbox_pending_messages` | Unpublished outbox records |
-| `outbox_publish_failures_total` | Failed publication attempts |
-| `message_processing_duration` | Message processing duration |
+| Metric                           | Description                 |
+| -------------------------------- | --------------------------- |
+| `orders_created_total`           | Successfully created orders |
+| `outbox_pending_messages`        | Unpublished outbox records  |
+| `outbox_publish_failures_total`  | Failed publication attempts |
+| `message_processing_duration`    | Message processing duration |
 | `inbox_duplicate_messages_total` | Duplicate messages detected |
-| `dead_lettered_messages_total` | Dead-lettered messages |
+| `dead_lettered_messages_total`   | Dead-lettered messages      |
 
 Azure Monitor provides infrastructure metrics, including queue depth, dead-letter queue depth, broker errors and throttling.
 
