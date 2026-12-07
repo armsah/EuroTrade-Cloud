@@ -1,353 +1,203 @@
-# EuroTrade Cloud — 8–10 Minute Demo Script
+# EuroTrade Cloud — Engineering Demo Script
 
-## Purpose
+## 1. Overview
 
-This demo presents EuroTrade Cloud as a production-oriented engineering portfolio project.
+**Target duration:** 7–9 minutes.
 
-The objective is not to walk through every source file. The objective is to demonstrate the architectural decisions, reliability mechanisms, security boundaries, operational evidence and release engineering behind the system.
+This walkthrough demonstrates the architecture, reliability mechanisms, security controls and operational validation of EuroTrade Cloud.
 
-**Target duration:** approximately 9 minutes.
+The focus is on engineering decisions and their implementation rather than a complete tour of the source code.
 
----
+Before recording, open the repository README, architecture documentation, relevant source files, test results and GitHub Actions.
 
-# Before Recording
-
-Prepare these browser/editor tabs before starting:
-
-1. GitHub repository root / README
-2. `docs/architecture/overview.md`
-3. relevant Outbox implementation
-4. relevant Inbox/idempotency implementation
-5. `docs/architecture/tenant-isolation.md`
-6. `deploy/helm/eurotrade/`
-7. `docs/threat-model/overview.md`
-8. `results/p10/README.md`
-9. `results/p10/monitoring/azure-monitor-p10.png`
-10. GitHub Actions page
-11. successful `v1.0.2` Release workflow
-12. GitHub Release `v1.0.2`
-
-Keep the browser zoom and editor font large enough to remain readable in a 1080p recording.
-
-Do not expose credentials, connection strings containing real passwords, tokens, subscription identifiers, or other secrets during the recording.
+Avoid displaying credentials, access tokens, connection strings or other sensitive configuration.
 
 ---
 
-# 0:00–0:45 — Introduction
+## 2. Introduction — 45 Seconds
 
-## Screen
+**Show:** Repository README.
 
-Show the top of the repository README.
+EuroTrade Cloud is a multi-tenant B2B order-processing application built with .NET, PostgreSQL and Azure.
 
-## Narration
+The project focuses on problems that are common in distributed systems: maintaining consistency between database transactions and message publication, handling duplicate delivery, enforcing tenant isolation and recovering from failures.
 
-Hi, this is EuroTrade Cloud.
+The current implementation provides an order-processing foundation with automated tests, cloud infrastructure definitions, observability and a versioned release pipeline.
 
-It is a production-oriented multi-tenant B2B order-processing platform that I built with .NET, PostgreSQL and Azure.
-
-The purpose of the project is not simply to demonstrate a CRUD API. I wanted to address engineering problems that appear in distributed enterprise applications: transactional consistency, asynchronous messaging, duplicate delivery, tenant isolation, cloud identity, observability, failure recovery, infrastructure automation and secure software releases.
-
-The project also includes measurable validation. The load test processed 7,930 requests with zero request failures and a p95 latency of approximately 114 milliseconds, and Kubernetes pod recovery was measured at just over 12 seconds.
+Inventory, payment processing, fulfillment and saga orchestration are planned extensions.
 
 ---
 
-# 0:45–1:35 — Architecture
+## 3. Architecture — 60 Seconds
 
-## Screen
+**Show:** `docs/architecture/overview.md` and the `src/` directory.
 
-Open the architecture documentation and briefly show the repository structure.
+The solution follows Clean Architecture.
 
-Show:
+The Domain project contains business entities and rules. Application defines use cases and interfaces. Infrastructure implements PostgreSQL persistence and messaging. API exposes the HTTP endpoints.
 
-```text
-Domain
-   ↓
-Application
-   ↓
-Infrastructure
-   ↓
-API
-```
+Architecture tests enforce the dependency boundaries.
 
-## Narration
+PostgreSQL provides transactional persistence, while Azure Service Bus handles asynchronous messaging.
 
-The application follows Clean Architecture.
+The Azure environment uses AKS, with Terraform defining the infrastructure and Helm managing the Kubernetes deployment.
 
-The Domain project contains the core business model. Application contains use cases and abstractions. Infrastructure implements persistence, messaging and other external integrations, while the API is the delivery layer.
-
-I also use architecture tests to enforce dependency boundaries automatically, so the architecture is not dependent only on developer convention.
-
-At the platform level, PostgreSQL provides transactional persistence, Azure Service Bus handles asynchronous messaging, AKS is the deployment target, and Terraform and Helm define the infrastructure and Kubernetes deployment.
-
-Important technology decisions are documented as ADRs, including the choice of AKS, Service Bus, PostgreSQL and the tenant-isolation strategy.
+The current API and background workers run in the same deployment. Separate services may be introduced when operational requirements justify them.
 
 ---
 
-# 1:35–2:50 — Transactional Outbox
+## 4. Transactional Outbox — 75 Seconds
 
-## Screen
+**Show:** `src/EuroTrade.Infrastructure/Messaging/OutboxPublisher.cs` and `src/EuroTrade.Infrastructure/Persistence/EfOrderWriter.cs`.
 
-Show the Outbox implementation and, if useful, the reliable-messaging section of the README.
+One important engineering problem is the dual-write failure scenario.
 
-## Narration
+An order can be committed successfully to PostgreSQL while the subsequent attempt to publish an event fails.
 
-One of the main engineering problems in the project is the database-and-message-broker dual-write problem.
+EuroTrade Cloud addresses this using the transactional outbox pattern.
 
-Imagine that an order is successfully committed to PostgreSQL, but publishing its event to Service Bus fails immediately afterward.
+Order data, the idempotency record and the corresponding outbox event are committed in one database transaction.
 
-If those are independent operations, the database says the order exists but downstream systems may never receive the event.
+A background publisher reads the stored event and sends it to Azure Service Bus.
 
-EuroTrade Cloud addresses this using the Transactional Outbox pattern.
+If publication fails, the event remains in the database for retry, subject to the configured retry policy.
 
-The order and the Outbox event are persisted in the same PostgreSQL transaction.
-
-Once that transaction commits, a background publisher reads the durable Outbox record and publishes it to Azure Service Bus.
-
-If Service Bus is temporarily unavailable, the publication can be retried because the intent to publish has already been persisted.
-
-This means a temporary broker failure does not cause the business event to disappear.
+This avoids requiring a distributed transaction between the database and message broker.
 
 ---
 
-# 2:50–3:45 — At-Least-Once Delivery and Idempotency
+## 5. Idempotency and Message Processing — 60 Seconds
 
-## Screen
+**Show:** Inbox implementation and integration tests.
 
-Show the Inbox/idempotency implementation or associated tests.
+The system assumes at-least-once message delivery.
 
-## Narration
+A publisher may send an event successfully and then fail before recording that publication in PostgreSQL. Retrying can therefore produce duplicate messages.
 
-The other side of reliable messaging is duplicate delivery.
+The durable inbox records processed message identifiers to detect repeated delivery.
 
-The system deliberately assumes at-least-once delivery rather than pretending that distributed processing is exactly once.
+Order creation also uses tenant-scoped idempotency keys, preventing repeated requests with the same key from creating additional orders.
 
-For example, an event can be published successfully and then the application can crash before the Outbox record is marked as published. After restart, that event may be published again.
+PostgreSQL integration tests exercise transaction rollback, concurrent processing, idempotency and inbox deduplication.
 
-Consumers therefore need to tolerate duplicates.
-
-EuroTrade Cloud uses durable Inbox state and idempotency mechanisms so that receiving the same message more than once does not execute the same business operation more than once.
-
-The project also tests concurrency, retries, rollback behavior, duplicate processing and failure paths against PostgreSQL rather than relying exclusively on mocks.
+The current Service Bus consumer records receipt of `OrderCreated` events. Future consumers that perform additional business operations must preserve these idempotency guarantees.
 
 ---
 
-# 3:45–4:40 — Multi-Tenancy and Security
+## 6. Tenant Isolation and Security — 60 Seconds
 
-## Screen
+**Show:** `docs/architecture/tenant-isolation.md` and `src/EuroTrade.Api/Authorization/OrderAuthorization.cs`.
 
-Show:
+EuroTrade Cloud separates authentication, authorization and tenant ownership.
 
-- `docs/architecture/tenant-isolation.md`
-- identity documentation
-- relevant authorization code if convenient
+Microsoft Entra ID authenticates API callers.
 
-## Narration
+Protected order endpoints require the appropriate `Orders.Read` or `Orders.Write` scope and a valid `tenant_id` claim.
 
-Another important boundary is multi-tenancy.
+The application derives tenant context from the authenticated identity. Order retrieval then filters by both tenant ID and order ID.
 
-I treat authentication, authorization and tenant ownership as separate concerns.
+Automated tests verify that one tenant cannot retrieve another tenant's orders.
 
-Authentication establishes who the caller is. Authorization establishes what that identity is allowed to do. Tenant authorization then establishes whether that caller may access the requested tenant's resource.
+For Azure resource access, AKS uses Workload Identity and RBAC rather than embedding Azure client credentials in the application.
 
-Tenant ownership comes from trusted application identity context rather than simply trusting a tenant identifier supplied by the request.
-
-For Azure access, the application uses Microsoft Entra ID, RBAC and AKS Workload Identity.
-
-That means the workload can authenticate to Azure services without embedding long-lived Azure credentials in the application.
+The shared PostgreSQL database currently relies on application-level tenant isolation. Database Row-Level Security remains a potential future defense-in-depth improvement.
 
 ---
 
-# 4:40–5:25 — Kubernetes and Runtime Hardening
+## 7. Deployment and Observability — 60 Seconds
 
-## Screen
+**Show:** `deploy/helm/eurotrade/` and the architecture documentation.
 
-Show the Helm chart, particularly the Deployment/security-context configuration.
+The application is packaged for Kubernetes using Helm.
 
-## Narration
+Its security configuration includes non-root execution, a read-only root filesystem, disabled privilege escalation and dropped Linux capabilities.
 
-The workload is packaged with Helm and deployed to Kubernetes.
+Readiness and liveness probes support deployment health checks.
 
-The container runs as a non-root user, and the Kubernetes security context applies controls including `runAsNonRoot`, disabled privilege escalation, a read-only root filesystem, dropped Linux capabilities and the default seccomp profile.
+OpenTelemetry provides application tracing and metrics. Trace context is preserved through outbox publication to correlate asynchronous work with the originating request.
 
-The Azure reference infrastructure itself is defined using Terraform.
+Relevant metrics include pending outbox messages, publication failures, duplicate inbox messages and processing duration.
 
-The goal is to keep application, infrastructure and deployment configuration reproducible and reviewable in source control.
+Azure Monitor provides additional infrastructure and messaging telemetry.
 
-The portfolio Azure environment was deliberately cost-controlled rather than presented as a permanently running, fully highly available production environment.
-
----
-
-# 5:25–6:15 — Observability
-
-## Screen
-
-Show the observability section of the README and then the Azure Monitor screenshot:
-
-```text
-results/p10/monitoring/azure-monitor-p10.png
-```
-
-## Narration
-
-For observability, the application uses OpenTelemetry.
-
-An important detail is that trace context is preserved through the Outbox so that an HTTP request can be correlated with asynchronous publication that occurs later.
-
-The application also exposes business and messaging reliability metrics.
-
-Examples include orders created, pending Outbox messages, publication failures, duplicate Inbox messages, message-processing duration and dead-lettered messages.
-
-Azure Monitor and Service Bus complement these application metrics with infrastructure telemetry such as queue depth, dead-letter queue depth, broker errors and throttling.
+The Azure environment is cost-optimized for demonstrations rather than designed for continuous production operation.
 
 ---
 
-# 6:15–7:20 — Performance, SLOs and Recovery
+## 8. Performance and Recovery — 60 Seconds
 
-## Screen
+**Show:** `docs/testing/slo.md` and the recorded performance evidence.
 
-Open:
+The project includes controlled performance and Kubernetes recovery testing.
 
-```text
-results/p10/README.md
-```
+The recorded four-minute load test issued 7,930 requests against `/health/ready`, using up to 25 virtual users.
 
-Show the smoke, load and recovery results.
+The results showed zero HTTP failures, approximately 33 requests per second, p95 latency of 113.84 milliseconds and p99 latency of 163.55 milliseconds.
 
-## Narration
+These results validate readiness-endpoint performance under the tested conditions. They do not establish order-processing throughput or maximum system capacity.
 
-I wanted the reliability claims in the project to be measurable rather than purely architectural.
+A separate recovery test intentionally deleted an API pod.
 
-For the smoke test, all 28 checks passed, there were zero request failures, and p95 latency was about 84 milliseconds.
+Kubernetes restored the deployment to two Ready replicas in 12.12 seconds, below the 120-second objective.
 
-For the load test, the application processed 7,930 requests, reaching 25 virtual users and approximately 33 requests per second.
-
-All checks passed, request failures remained at zero percent, p95 latency was approximately 114 milliseconds and p99 was approximately 164 milliseconds.
-
-I also performed a recovery test by deliberately deleting a running application pod.
-
-Kubernetes restored the deployment in 12.12 seconds, well inside the defined recovery objective of 120 seconds.
-
-After recovery, both replicas were Ready and the internal readiness endpoint returned HTTP 200 Healthy.
-
-The raw test output and monitoring evidence are committed under `results/p10`.
+The tests provide measurable evidence for the demonstrated scenarios, not a production availability guarantee.
 
 ---
 
-# 7:20–8:25 — CI/CD and Security
+## 9. CI/CD and Release Engineering — 75 Seconds
 
-## Screen
+**Show:** GitHub Actions and the `v1.0.2` GitHub Release.
 
-Open GitHub Actions.
+GitHub Actions automates build, test and security validation.
 
-Show the green CI and Security workflows.
+The CI workflow restores dependencies, builds with warnings treated as errors, starts PostgreSQL, applies EF Core migrations and runs the automated test suite.
 
-## Narration
+The security workflow performs CodeQL analysis and reviews dependency changes in pull requests.
 
-The project also treats CI and software supply-chain security as part of the architecture.
+Version tags trigger a separate release pipeline.
 
-The CI workflow restores dependencies, builds in Release configuration with warnings treated as errors, starts an ephemeral PostgreSQL instance, applies EF Core migrations and executes the automated test suite.
+The validated `v1.0.2` release includes a published application archive, an SPDX Software Bill of Materials and SHA-256 checksums.
 
-Test results are retained as workflow artifacts.
+GitHub Actions also generates build provenance and SBOM attestations.
 
-A separate security workflow runs CodeQL analysis for C#.
-
-Dependency review is also configured for pull requests so newly introduced vulnerable dependencies can fail validation according to the configured severity policy.
-
-The workflows use explicit GitHub token permissions rather than relying on unnecessarily broad defaults.
+Earlier release attempts failed validation. Their tags were preserved, and the corrected release was published under a new version.
 
 ---
 
-# 8:25–9:15 — SBOM, Attestations and Release
+## 10. Closing — 30 Seconds
 
-## Screen
+**Show:** Repository README.
 
-Show the successful `v1.0.2` Release workflow.
+EuroTrade Cloud demonstrates how application architecture, data consistency, asynchronous messaging, tenant security and cloud operations fit together.
 
-Then show the `v1.0.2` GitHub Release and its assets.
+The main engineering outcomes are reliable order persistence, explicit duplicate handling, tenant-scoped authorization, automated verification and traceable releases.
 
-## Narration
+The implementation provides a foundation for extending the platform with inventory, payment and fulfillment workflows.
 
-Tagged versions trigger a dedicated release pipeline.
-
-The successfully validated release is `v1.0.2`.
-
-The release pipeline rebuilds and tests the application, validates the database migrations, publishes the API and creates a versioned release archive.
-
-It then generates an SPDX JSON Software Bill of Materials and SHA-256 checksums.
-
-GitHub Actions also creates build provenance and SBOM attestations, providing additional evidence about how the release artifact was produced and which SBOM belongs to it.
-
-The final GitHub Release contains the application archive, the SPDX SBOM and the checksum file.
-
-Release tags are treated as immutable.
-
-During development, `v1.0.0` and `v1.0.1` exposed release-pipeline problems. Instead of rewriting those tags, I corrected the workflow on `main` and created `v1.0.2`.
-
-That preserves the release history rather than hiding failed release attempts.
+The repository contains the source code, infrastructure definitions, automated tests and supporting technical documentation.
 
 ---
 
-# 9:15–9:50 — Closing
+## 11. Recording Checklist
 
-## Screen
+Before publishing the walkthrough, confirm that:
 
-Return to the top of the README or the Engineering Takeaways section.
-
-## Narration
-
-The main objective of EuroTrade Cloud is to demonstrate engineering judgment across application architecture and cloud operations.
-
-The important ideas are transactional consistency with the Outbox pattern, idempotent handling of at-least-once messaging, explicit tenant security boundaries, workload identity instead of embedded credentials, observable asynchronous processing, measurable reliability objectives, infrastructure as code, and verifiable releases.
-
-The current implementation deliberately focuses on the order-processing platform foundation. Inventory, payment, fulfillment and Saga orchestration are documented as future capabilities rather than represented as completed functionality.
-
-All architecture documentation, tests, infrastructure definitions, performance evidence and release evidence are available in this repository.
-
-Thanks for watching.
+- The architecture and important code paths are visible.
+- The transactional outbox and durable inbox are explained.
+- Tenant authorization and Workload Identity are demonstrated.
+- Performance results are described within their actual test scope.
+- The latest successful CI run and validated release are shown.
+- No credentials or sensitive configuration are exposed.
+- Text is readable and the audio is clear.
 
 ---
 
-# Recording Checklist
+## 12. Related Documentation
 
-Before publishing the video, verify:
-
-- duration is between 8 and 10 minutes
-- repository name is visible early
-- architecture is explained before detailed code
-- Transactional Outbox is clearly explained
-- duplicate delivery/idempotency is explained
-- tenant isolation is mentioned
-- Workload Identity is mentioned
-- Kubernetes hardening is shown
-- observability is shown
-- actual P10 measurements are shown
-- green CI workflow is shown
-- green Security workflow is shown
-- green `v1.0.2` Release workflow is shown
-- SBOM is visible
-- SHA256SUMS is visible
-- no secrets or credentials appear
-- no Azure portal identifiers needlessly appear
-- text is readable at normal video resolution
-- microphone audio is clear
-- unnecessary pauses are removed
-
----
-
-# Recommended Video Title
-
-```text
-EuroTrade Cloud — .NET/Azure Production Architecture Demo | AKS, Service Bus, Terraform, Outbox
-```
-
-# Suggested Video Description
-
-EuroTrade Cloud is a production-oriented multi-tenant B2B order-processing reference architecture built with .NET, PostgreSQL and Azure.
-
-This engineering walkthrough covers Clean Architecture, the Transactional Outbox pattern, durable Inbox/idempotency, Azure Service Bus, tenant-aware authorization, Microsoft Entra ID, AKS Workload Identity, Terraform, Helm, Kubernetes security hardening, OpenTelemetry, performance/recovery testing, GitHub Actions, CodeQL, SPDX SBOM generation and artifact attestations.
-
-Repository:
-
-https://github.com/armsah/EuroTrade-Cloud
-
-Validated release: v1.0.2
+- [Architecture overview](../architecture/overview.md)
+- [Component architecture](../architecture/component.md)
+- [Tenant isolation](../architecture/tenant-isolation.md)
+- [Testing strategy](../testing/strategy.md)
+- [Service level objectives](../testing/slo.md)
+- [Threat model](../threat-model/overview.md)
+- [Release process](../release/release-process.md)
