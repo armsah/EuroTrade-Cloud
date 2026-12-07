@@ -2,679 +2,394 @@
 
 ## 1. Purpose
 
-This document defines the non-functional requirements (NFRs) for the
-EuroTrade Cloud platform.
+This document defines the non-functional requirements for EuroTrade Cloud and records the evidence available for evaluating them.
 
-The requirements establish measurable targets for availability,
-performance, security, resilience, deployment, auditability, observability,
-and cost.
+The requirements cover reliability, performance, security, tenant isolation, deployment, observability, maintainability and cost.
 
-The targets are intended for a portfolio-scale production reference
-architecture and will be validated progressively during implementation.
+EuroTrade Cloud is a production-oriented portfolio application. Its Azure demonstration environment is cost-optimized and should not be treated as a continuously operated, highly available production service.
+
+Requirements are distinguished from measured results and planned improvements.
 
 ---
 
-## 2. Availability
+## 2. Availability and Recovery
 
-### Target
+The architecture should support reliable service operation and recovery from common application failures.
 
-The demonstration environment targets a 99.9% availability objective
-for the selected application workload.
+The original design objective is 99.9% availability. This is a target for future operational maturity, not an availability level established by the current demonstration.
 
-The architecture should be capable of supporting a higher availability
-target in a production environment through additional redundancy,
-automation, and operational controls.
+The controlled test-window objective defined in [Service Level Objectives](../testing/slo.md) is at least 99% successful HTTP requests.
 
-### Evidence
+The application provides separate health endpoints:
 
-Availability will be demonstrated through:
+- `/health/live` checks application liveness.
+- `/health/ready` checks readiness, including database connectivity.
 
-- Health checks
-- Kubernetes readiness and liveness probes
-- Failure testing
-- Monitoring dashboards
-- Documented recovery procedures
+Kubernetes uses these endpoints to determine application health.
 
-### Measurement
+### Recorded Evidence
 
-Availability will be measured using application and infrastructure
-monitoring data.
+During the P10 validation:
+
+| Measurement              | Target            | Result        |
+| ------------------------ | ----------------- | ------------- |
+| Successful HTTP requests | At least 99%      | 100%          |
+| Kubernetes pod recovery  | Below 120 seconds | 12.12 seconds |
+| Replicas after recovery  | 2 Ready           | 2 Ready       |
+| Readiness after recovery | HTTP 200          | HTTP 200      |
+
+The recovery test involved intentionally deleting a running API pod and measuring the time required to restore two Ready replicas.
+
+These results demonstrate behavior during a controlled test window. They do not establish monthly availability or disaster recovery capability.
+
+Evidence: [P10 Performance and Recovery](../../results/p10/README.md).
 
 ---
 
 ## 3. Performance
 
-### Target
+The application should maintain predictable response times under a documented workload.
 
-For the committed load-test scenario:
+The original architecture target specified p95 API latency below 400 ms. The P10 test-window SLO defines:
 
-- API P95 latency should be below 400 ms.
-- The load profile must be documented.
-- Test results must be reproducible.
+- API p95 latency below 500 ms.
+- API p99 latency below 1,000 ms.
+- Health endpoint p95 latency below 250 ms.
 
-### Evidence
+These thresholds apply to the tested workload rather than every possible API operation.
 
-Performance will be demonstrated through:
+### Recorded Load-Test Results
 
-- k6 load tests
-- Documented test scenarios
-- P50 latency
-- P95 latency
-- P99 latency
-- Requests per second
-- Error rate
+| Measurement           | Result                |
+| --------------------- | --------------------- |
+| Requests              | 7,930                 |
+| Maximum virtual users | 25                    |
+| Test duration         | 4 minutes             |
+| Throughput            | 32.97 requests/second |
+| Average latency       | 74.32 ms              |
+| p95 latency           | 113.84 ms             |
+| p99 latency           | 163.55 ms             |
+| Maximum latency       | 376.67 ms             |
+| HTTP failure rate     | 0%                    |
 
-The target applies to the selected API workload and is not interpreted as
-a universal latency guarantee for every operation.
+The recorded p95 result satisfies both the original 400 ms design target and the 500 ms test-window SLO.
+
+Further capacity testing is required before making claims about sustained throughput, larger workloads or production scalability.
+
+Evidence: [P10 Performance and Recovery](../../results/p10/README.md).
 
 ---
 
-## 4. Security
+## 4. Security and Identity
 
-The platform must provide:
+The platform must protect application endpoints, Azure resources and tenant-scoped data.
 
-- Microsoft Entra ID authentication
-- Role-based authorization
-- Tenant-aware authorization
-- Tenant isolation
-- Managed identity / Workload Identity
-- No application secrets committed to source control
-- Secure secret storage using Azure Key Vault where required
-- TLS for external communication
-- Secure handling of configuration
-- Dependency and container security scanning
+The current security architecture uses:
 
-### Identity Target
+- Microsoft Entra ID for API authentication.
+- Separate authorization policies for order read and write operations.
+- Tenant-aware authorization before accessing tenant-scoped resources.
+- Azure Workload Identity for authentication from AKS to Azure resources.
+- Azure RBAC for resource permissions.
+- Azure Key Vault for secret management.
+- Kubernetes Secrets for database connection-string configuration.
+- Container security restrictions, including non-root execution and disabled privilege escalation.
 
-Applications should use Azure identity mechanisms rather than long-lived
-client secrets.
+Application workloads must not require embedded Azure client secrets.
 
-The preferred Azure credential pattern is:
+Sensitive credentials must not be committed to source control or included in container images.
 
-```text
-Application
-     |
-     v
-DefaultAzureCredential
-     |
-     v
-Workload Identity / Managed Identity
-     |
-     v
-Azure Resource
-```
+Database credentials remain a separate concern because the current PostgreSQL integration uses a connection string.
 
-### Evidence
+### Verification
 
-Security will be demonstrated through:
+Security-related evidence includes authorization tests, tenant-isolation tests, the identity architecture and GitHub Actions security controls.
 
-- Threat model
-- Identity architecture diagram
-- Authorization tests
-- Tenant-isolation tests
-- Dependency security scanning
-- Container image scanning
-- Software Bill of Materials (SBOM)
-- GitHub Actions security controls
+See [Identity Architecture](identity.md) and [Threat Model](../threat-model/overview.md).
 
 ---
 
 ## 5. Tenant Isolation
 
-Tenant data must be isolated logically and consistently.
+Every tenant-scoped operation must establish an authorized tenant context before accessing business data.
 
-Every tenant-scoped business operation must establish the caller's
-authorized tenant context before accessing tenant resources.
+Authentication alone does not grant permission to access another tenant's resources.
 
-The system must prevent unauthorized cross-tenant access.
+The application must reject unauthorized cross-tenant access even when a caller knows another tenant's resource identifier.
 
-The expected authorization flow is:
+The current order API applies tenant authorization and uses tenant-scoped repository operations.
 
-```text
-Authenticated User
-        |
-        v
-Identity / Claims
-        |
-        v
-Authorized Tenant Context
-        |
-        v
-Application
-        |
-        v
-Tenant-scoped Resource
-```
+Automated tests cover authorization and tenant-isolation behavior.
 
-### Evidence
-
-Tenant isolation will be demonstrated through automated authorization
-and integration tests.
+See [Tenant Isolation](tenant-isolation.md).
 
 ---
 
-## 6. Resilience
+## 6. Transactional Consistency
 
-The platform must tolerate common transient failures.
+An order and its corresponding publication intent must be persisted atomically.
 
-The resilience strategy includes:
+The application uses a transactional outbox to commit the order and its outbox event within the same PostgreSQL transaction.
 
-- Timeouts
-- Controlled retries
-- Idempotency
-- Durable message processing
-- Dead-letter queues
-- Transactional outbox
-- Inbox / duplicate-processing protection
-- Saga compensation
-- Health probes
+```text
+Order creation
+      |
+      v
+PostgreSQL transaction
+      |
+      +-- Order record
+      |
+      +-- Outbox event
+      |
+      v
+    Commit
+```
 
-Retries must only be applied to operations that are safe to retry.
+A background publisher sends pending outbox events after the transaction commits.
 
-Business-critical operations must be idempotent.
+This design prevents the application from committing an order without recording the intent to publish its event. It does not make the PostgreSQL transaction and Service Bus publication atomic.
+
+Duplicate publication remains possible and must be handled through idempotent processing.
+
+Integration tests cover transaction rollback and concurrent outbox processing.
 
 ---
 
 ## 7. Messaging Reliability
 
-Azure Service Bus will provide asynchronous messaging for workflows that
-require reliable delivery semantics.
+The messaging design assumes at-least-once delivery.
 
-The system must support:
+The system must tolerate duplicate delivery, transient publication failures and application restarts without repeating completed business operations.
 
-- Retries
-- Dead-letter queues
-- Idempotent consumers
-- Message correlation
-- Durable processing state
-- Appropriate ordering mechanisms where required
+The current implementation provides:
 
-Broker-level duplicate detection may provide additional protection but
-does not replace consumer-side idempotency.
+- Transactional outbox persistence.
+- Background publication to Azure Service Bus.
+- Publication retries.
+- Durable inbox records for duplicate-message detection.
+- Message-processing failure handling.
+- Dead-lettering support.
+- Trace context propagation across asynchronous boundaries.
 
----
+PostgreSQL row locking through `FOR UPDATE SKIP LOCKED` supports concurrent outbox publishers.
 
-## 8. Transactional Consistency
+Broker-level duplicate detection, where available, is supplementary and does not replace consumer-side idempotency.
 
-The Order Service will use the transactional outbox pattern.
-
-The following operations must be committed within the same database
-transaction:
-
-```text
-Order State Change
-       +
-Outbox Message
-       |
-       v
-    COMMIT
-```
-
-This prevents a successful business transaction from being committed
-without its corresponding publication intent.
+Ordering guarantees must be evaluated for each workflow rather than assumed across all messages.
 
 ---
 
-## 9. Saga Compensation
+## 8. API Reliability
 
-The order workflow must support compensation when downstream processing
-fails.
+The HTTP API must validate incoming requests and enforce authentication and authorization.
 
-Example:
+Order creation requires an `Idempotency-Key` header.
 
-```text
-Create Order
-     |
-     v
-Reserve Inventory
-     |
-     v
-Capture Payment
-     |
-     v
-Create Shipment
-     |
-     X
-Failure
-     |
-     v
-Compensation
-     |
-     +---- Refund Payment
-     |
-     +---- Release Inventory
-     |
-     v
-Order Cancelled
-```
+The API returns appropriate status codes for invalid requests, conflicting idempotency requests and unavailable orders.
 
-Compensating operations must be safe to retry.
+Repeated requests using the same tenant and idempotency key must not create additional orders.
+
+The current API exposes order creation and retrieval endpoints. Additional order lifecycle operations are planned.
 
 ---
 
-## 10. Deployment
+## 9. Deployment and Infrastructure
 
-The target deployment model is designed to support controlled,
-low-downtime releases.
+The application is packaged as a container and deployed to Azure Kubernetes Service through Helm.
 
-The platform will use:
+Infrastructure is defined through Terraform.
 
-- Containerized .NET services
-- Kubernetes
-- Helm
-- Health probes
-- Rolling deployments
-- Pod disruption budgets where appropriate
-- GitHub Actions
-- Azure Container Registry
-- Infrastructure as Code
+The deployment architecture includes:
 
-### Evidence
+- Kubernetes health probes.
+- Configurable application replicas.
+- Resource requests and limits.
+- Container security settings.
+- Azure Container Registry for images.
+- Azure Workload Identity.
+- GitHub Actions workflows for build and release automation.
 
-Deployment will be demonstrated through:
+Deployment configuration and infrastructure definitions must remain version controlled.
 
-- Helm charts
-- GitHub Actions workflows
-- Successful rolling deployment
-- Deployment rollback procedure
-- Deployment runbook
+The demo environment supports controlled deployment and recovery testing. More extensive availability, rollback and disaster recovery validation would be required for continuous production operation.
+
+See [Container Architecture](container.md) and [Release Process](../release/release-process.md).
 
 ---
 
-## 11. Observability
+## 10. Observability
 
-The platform must provide sufficient telemetry to investigate business
-and infrastructure failures.
+The application must provide enough telemetry to investigate request failures, database issues and asynchronous message-processing problems.
 
-The target observability flow is:
+OpenTelemetry provides application tracing and metrics.
 
-```text
-Application
-     |
-     v
-OpenTelemetry
-     |
-     +--------> Traces
-     |
-     +--------> Metrics
-     |
-     +--------> Logs
-     |
-     v
-Azure Monitor / Application Insights
-```
+Trace context is retained in outbox records and restored during message publication to preserve correlation across the asynchronous boundary.
 
-Kubernetes metrics may additionally use Managed Prometheus and Grafana
-where cost permits.
+Application metrics include:
 
-### Evidence
+| Metric                           | Purpose                     |
+| -------------------------------- | --------------------------- |
+| `orders_created_total`           | Successfully created orders |
+| `outbox_pending_messages`        | Unpublished outbox records  |
+| `outbox_publish_failures_total`  | Failed publication attempts |
+| `message_processing_duration`    | Message processing duration |
+| `inbox_duplicate_messages_total` | Duplicate messages detected |
+| `dead_lettered_messages_total`   | Dead-lettered messages      |
 
-The project will provide:
+Azure Monitor provides additional infrastructure and messaging telemetry.
 
-- Distributed trace
-- Application logs
-- Application metrics
-- Kubernetes health information
-- Monitoring dashboard
-- Example order trace crossing asynchronous boundaries
+The P10 evidence includes monitoring output from the controlled Azure test environment.
+
+Further work is needed to define and validate alert thresholds, error budgets and operational escalation procedures.
 
 ---
 
-## 12. Auditability
+## 11. Data Protection
 
-Business-critical actions must generate auditable events.
+PostgreSQL stores transactional business data.
 
-Audit records should include:
+The application must protect credentials and tenant information in storage, configuration and logs.
 
-- Audit ID
-- Tenant ID
-- Event type
-- Entity type
-- Entity ID
-- Actor ID
-- Timestamp
-- Correlation ID
-- Relevant event data
+Security requirements include encrypted communication, restricted resource access, tenant-aware authorization and avoidance of sensitive data in logs.
 
-Audit records are append-oriented and should not normally be modified as
-part of ordinary business processing.
+Azure Key Vault supports secret management. The current deployment supplies the PostgreSQL connection string through a Kubernetes Secret.
 
-### Evidence
-
-The project will provide:
-
-- Audit component/service
-- Audit event definitions
-- Audit queries
-- Example audit records
-- Documentation of audit event flow
+Document storage through Azure Blob Storage is a potential future capability, not a completed component of the current order-processing implementation.
 
 ---
 
-## 13. Data Protection
+## 12. Maintainability and Testability
 
-Transactional business data will use PostgreSQL.
+The codebase uses four projects to separate responsibilities:
 
-Documents will use Azure Blob Storage.
+- Domain
+- Application
+- Infrastructure
+- API
 
-Sensitive configuration and secrets will use Azure Key Vault where
-required.
+Business logic should remain independent of Azure infrastructure, persistence technology and HTTP request handling.
 
-The architecture should avoid unnecessary duplication of sensitive data.
+Architecture tests enforce project dependency boundaries.
 
-### Data Protection Principles
+The automated test suite covers domain rules, application behavior, architecture constraints, authorization, tenant isolation, concurrency and message-processing behavior.
 
-The platform should:
+PostgreSQL integration tests use Testcontainers to exercise database behavior against a real PostgreSQL instance.
 
-- Encrypt data in transit.
-- Use encrypted managed storage services.
-- Restrict access using Azure identity and RBAC.
-- Avoid storing secrets in source control.
-- Avoid logging sensitive credentials or secrets.
-- Limit access to tenant data according to authorization rules.
+Significant architectural decisions are documented through ADRs.
 
----
-
-## 14. Failure Recovery
-
-The system must have documented responses for important failure
-scenarios.
-
-Initial scenarios include:
-
-- Database timeout
-- Service restart
-- Service Bus failure
-- Message processing failure
-- Poison message
-- Dead-letter queue backlog
-- Failed deployment
-- Downstream service failure
-- Saga compensation
-
-Recovery procedures will be documented as operational runbooks.
-
-### Evidence
-
-The project will provide:
-
-- Failure demonstrations
-- Recovery procedures
-- DLQ runbook
-- Deployment rollback runbook
-- Documented compensation flow
+The test strategy should evolve alongside the implementation rather than require unsupported test categories to be described as complete.
 
 ---
 
-## 15. Cost
+## 13. Scalability
 
-The demonstration environment must be capable of being destroyed when
-not required.
+The application should support increasing workload through measured changes to application resources, database capacity and messaging throughput.
 
-Cost documentation will distinguish between:
+The current deployment packages the API and background processing components together.
 
-```text
-Demo Environment
-        |
-        +---- Cost-optimized resources
+Application replicas can be configured independently of the underlying Azure infrastructure, but the API and hosted workers are not currently separate deployable services.
 
-Production Reference
-        |
-        +---- Production-grade SKUs
-        +---- Higher availability
-        +---- Additional networking
-        +---- Additional monitoring
-```
+Scaling decisions must account for:
 
-The project will document:
+- API request volume.
+- PostgreSQL connection and transaction capacity.
+- Outbox backlog.
+- Message publication and processing throughput.
+- Database locking behavior.
+- Infrastructure cost.
 
-- Main Azure cost drivers
-- Development/demo assumptions
-- Production-reference assumptions
-- Resources that can be stopped or destroyed
-- Estimated monthly cost categories
+Independent deployment of additional services should be introduced only when workload characteristics or operational requirements justify the complexity.
+
+The recorded P10 load test provides an initial performance baseline, not a complete capacity model.
 
 ---
 
-## 16. Maintainability
+## 14. Cost and Infrastructure Reproducibility
 
-The codebase must maintain clear architectural boundaries.
+The Azure environment is intended for demonstration and validation rather than continuous production operation.
 
-The system should:
+Terraform manages infrastructure definitions so the environment can be provisioned and removed when required.
 
-- Use consistent C# conventions.
-- Use explicit service boundaries.
-- Keep domain logic independent of infrastructure.
-- Maintain automated tests.
-- Use ADRs for significant architectural decisions.
-- Keep infrastructure reproducible through Terraform.
-- Keep deployment configuration version controlled.
-- Keep configuration explicit and documented.
-- Avoid unnecessary architectural complexity.
+Cost estimates must distinguish the demonstration configuration from a highly available production deployment.
+
+Key cost drivers include AKS compute, PostgreSQL, Service Bus, networking, registry storage and monitoring.
+
+See [Infrastructure Cost Overview](../cost/overview.md).
 
 ---
 
-## 17. Testability
+## 15. Release and Security Controls
 
-The architecture must support automated testing at multiple levels.
+Releases should be traceable to their source commit and build artifacts.
 
-Required test categories include:
+The project includes GitHub Actions workflows for continuous integration and release automation.
 
-- Unit tests
-- Integration tests
-- Architecture tests
-- Contract tests
-- End-to-end tests
-- Load tests
-- Failure tests
-- Authorization tests
-- Tenant-isolation tests
+Release evidence should establish:
 
-External dependencies should be replaceable or testable through appropriate
-test infrastructure.
+- Successful build and automated tests.
+- Applicable dependency and code security checks.
+- Application version and source revision.
+- Generated release artifacts.
+- Software Bill of Materials where produced.
+- Artifact integrity information.
 
-### Evidence
+Security findings must be assessed and remediated before release when they exceed the project's accepted risk level.
 
-The project will provide:
-
-- Automated CI test results
-- Test coverage where meaningful
-- Integration test results
-- Contract test results
-- Failure test results
-- Load-test results
+See [Release Process](../release/release-process.md).
 
 ---
 
-## 18. Scalability
+## 16. Planned Requirements
 
-The architecture should allow individual services to scale
-independently where workload characteristics justify it.
+The following capabilities are outside the current completed order-processing scope:
 
-The target deployment architecture uses:
+| Capability           | Planned requirement                                            |
+| -------------------- | -------------------------------------------------------------- |
+| Inventory            | Reserve and release stock                                      |
+| Payment simulation   | Model payment success and failure                              |
+| Fulfillment          | Coordinate shipment processing                                 |
+| Saga orchestration   | Persist workflow state and execute compensating operations     |
+| Business audit trail | Record tenant-scoped business actions                          |
+| Notifications        | Deliver customer-facing events through a notification provider |
+| Document storage     | Store and authorize access to business documents               |
 
-- Kubernetes deployments
-- Separate system and user node pools
-- Horizontal scaling where required
-- Stateless application instances where practical
-- Asynchronous messaging for long-running workflows
+When these capabilities are implemented, their reliability, authorization, testability and operational requirements will be defined in greater detail.
 
-Scaling decisions should be based on measured workload characteristics
-rather than assumed requirements.
-
-Redis-style caching will only be introduced if performance measurements
-demonstrate a justified need.
-
----
-
-## 19. API Reliability
-
-External APIs must provide predictable behavior.
-
-The API layer should:
-
-- Validate incoming requests.
-- Return consistent error responses.
-- Enforce authentication and authorization.
-- Apply tenant authorization.
-- Support appropriate timeout policies.
-- Avoid exposing internal implementation details.
-- Provide correlation identifiers for troubleshooting.
-
-Business operations that may be retried by clients should support
-idempotency where appropriate.
+Compensating operations must be idempotent and safe to retry. They should not be described as implemented until the corresponding workflows exist and have been tested.
 
 ---
 
-## 20. Messaging and Correlation
+## 17. Verification Summary
 
-Business messages must contain sufficient metadata to support reliable
-processing and troubleshooting.
+| Area                      | Requirement or target                        | Current evidence                                        |
+| ------------------------- | -------------------------------------------- | ------------------------------------------------------- |
+| Availability              | 99% successful requests during test window   | 100% recorded in P10                                    |
+| Design availability       | 99.9% operational objective                  | Not established by short-duration testing               |
+| API latency               | p95 below 500 ms                             | 113.84 ms recorded in P10                               |
+| API latency               | p99 below 1,000 ms                           | 163.55 ms recorded in P10                               |
+| Kubernetes recovery       | Below 120 seconds                            | 12.12 seconds recorded in P10                           |
+| Tenant isolation          | Prevent unauthorized cross-tenant access     | Authorization and tenant-isolation tests                |
+| Transactional consistency | Persist orders and outbox events atomically  | PostgreSQL integration tests                            |
+| Messaging                 | Handle retries and duplicate delivery        | Outbox, inbox and concurrency tests                     |
+| Identity                  | Entra ID and Azure Workload Identity         | Identity configuration and recorded AKS verification    |
+| Observability             | Traces and application metrics               | OpenTelemetry configuration and P10 monitoring evidence |
+| Deployment                | Reproducible configuration                   | Terraform, Helm and GitHub Actions                      |
+| Saga compensation         | Recover failed multi-step business workflows | Planned                                                 |
+| Business audit trail      | Record and query business audit events       | Planned                                                 |
 
-Relevant metadata includes:
-
-- Message ID
-- Correlation ID
-- Tenant ID where appropriate
-- Event type
-- Occurrence timestamp
-- Source service
-- Schema/version information where required
-
-Trace and correlation context should be propagated across asynchronous
-message boundaries.
-
----
-
-## 21. Infrastructure Reproducibility
-
-Cloud infrastructure must be reproducible through Infrastructure as Code.
-
-Terraform will be used to define the Azure infrastructure.
-
-The target principle is:
-
-```text
-Terraform
-    |
-    v
-Azure Resources
-    |
-    v
-Reproducible Environment
-```
-
-Infrastructure changes must be reviewed and version controlled.
-
-The project should support creating the required environment from a clean
-starting point using documented Terraform workflows.
+Results represent the documented implementation and recorded validation work. They must not be interpreted as guarantees for an environment that is no longer running or has not been continuously monitored.
 
 ---
 
-## 22. Configuration Management
+## 18. Related Documentation
 
-Configuration must be separated from application code where appropriate.
-
-The system should distinguish between:
-
-```text
-Application Configuration
-        |
-        +---- Environment-specific settings
-
-Secrets
-        |
-        +---- Azure Key Vault / Managed Identity
-```
-
-Environment-specific configuration must not require modifying business
-logic.
-
-Secrets must never be committed to the Git repository.
-
----
-
-## 23. Security Scanning
-
-The delivery pipeline should include automated security controls.
-
-These may include:
-
-- Dependency vulnerability scanning
-- Container image scanning
-- Secret scanning
-- Infrastructure security checks
-- Static analysis
-- Software Bill of Materials generation
-
-Security failures that represent unacceptable risk should prevent a
-release from progressing.
-
----
-
-## 24. Release Reliability
-
-Releases must be reproducible and traceable.
-
-A release should identify:
-
-- Source commit
-- Application version
-- Container image
-- Infrastructure version where applicable
-- Deployment configuration
-- Release timestamp
-
-The deployment process should support controlled rollback.
-
----
-
-## 25. NFR Measurement Summary
-
-| Area              | Target                                             | Evidence                                |
-| ----------------- | -------------------------------------------------- | --------------------------------------- |
-| Availability      | 99.9% demo objective                               | SLO dashboard + failure test            |
-| Performance       | P95 < 400 ms for selected load profile             | k6 results                              |
-| Security          | Entra ID + RBAC + managed identity                 | Threat model + identity diagram         |
-| Tenant isolation  | No unauthorized cross-tenant access                | Authorization tests                     |
-| Resilience        | Retry + timeout + idempotency + DLQ + compensation | Failure scenarios                       |
-| Messaging         | Reliable asynchronous processing                   | Service Bus + DLQ + idempotency tests   |
-| Deployment        | Controlled low-downtime rollout                    | Helm + CI/CD evidence                   |
-| Observability     | End-to-end telemetry                               | Trace + metrics + logs                  |
-| Audit             | Append-oriented business audit events              | Audit records + queries                 |
-| Cost              | Destroyable demo environment                       | Cost documentation                      |
-| Maintainability   | Explicit architectural boundaries                  | Architecture tests + code review        |
-| Testability       | Automated multi-level testing                      | CI test results                         |
-| Scalability       | Independent scaling where justified                | Load testing + deployment configuration |
-| Infrastructure    | Reproducible environments                          | Terraform plan/apply                    |
-| Security scanning | Automated security checks                          | CI security results                     |
-| Release           | Reproducible and traceable releases                | Tagged release + deployment evidence    |
-
----
-
-## 26. Acceptance Criteria
-
-The NFR phase is considered complete when:
-
-- Availability target is documented.
-- Performance target and load profile are documented.
-- Security requirements are documented.
-- Identity requirements are documented.
-- Tenant isolation requirements are documented.
-- Resilience requirements are documented.
-- Messaging reliability requirements are documented.
-- Transactional consistency requirements are documented.
-- Saga compensation requirements are documented.
-- Deployment requirements are documented.
-- Observability requirements are documented.
-- Audit requirements are documented.
-- Data protection requirements are documented.
-- Failure recovery requirements are documented.
-- Cost assumptions are documented.
-- Maintainability requirements are documented.
-- Testability requirements are documented.
-- Scalability requirements are documented.
-- Infrastructure reproducibility is documented.
-- Security scanning requirements are documented.
-- Release reliability requirements are documented.
-- Measurement evidence is defined for each major requirement.
+- [Architecture Overview](overview.md)
+- [Component Architecture](component.md)
+- [Container Architecture](container.md)
+- [Identity Architecture](identity.md)
+- [Tenant Isolation](tenant-isolation.md)
+- [Service Level Objectives](../testing/slo.md)
+- [Testing Strategy](../testing/strategy.md)
+- [Performance and Recovery Evidence](../../results/p10/README.md)
+- [Release Process](../release/release-process.md)
+- [Operational Runbooks](../runbooks/overview.md)
