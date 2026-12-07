@@ -20,58 +20,38 @@ public static class DependencyInjection
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        var connectionString =
-            configuration.GetConnectionString("OrdersDb")
+        var connectionString = configuration.GetConnectionString("OrdersDb")
             ?? throw new InvalidOperationException(
                 "Connection string 'OrdersDb' was not configured.");
 
         if (configuration["Database:Provider"] == "Sqlite")
         {
             services.AddDbContextFactory<OrdersDbContext>(
-                options =>
-                    options.UseSqlite(
-                        connectionString));
+                options => options.UseSqlite(connectionString));
         }
         else
         {
             services.AddDbContextFactory<OrdersDbContext>(
-                options =>
-                    options.UseNpgsql(
-                        connectionString));
+                options => options.UseNpgsql(connectionString));
         }
 
         services.AddScoped<IOrderRepository, EfOrderRepository>();
         services.AddScoped<IOrderWriter, EfOrderWriter>();
         services.AddSingleton<InboxMessageStore>();
 
-        var serviceBusNamespace =
-            configuration[
-                "ServiceBus:FullyQualifiedNamespace"];
+        var serviceBusNamespace = configuration["ServiceBus:FullyQualifiedNamespace"];
+        var queueName = configuration["ServiceBus:QueueName"];
 
-        var queueName =
-            configuration[
-                "ServiceBus:QueueName"];
-
-        // ====================================================
-        // Local development / E2E path
-        // ====================================================
-
-        if (string.IsNullOrWhiteSpace(
-                serviceBusNamespace) ||
-            string.IsNullOrWhiteSpace(
-                queueName))
+        if (string.IsNullOrWhiteSpace(serviceBusNamespace) ||
+            string.IsNullOrWhiteSpace(queueName))
         {
             services.AddSingleton<InMemoryEventBus>();
 
             services.AddSingleton<IEventBus>(
-                provider =>
-                    provider.GetRequiredService<
-                        InMemoryEventBus>());
+                provider => provider.GetRequiredService<InMemoryEventBus>());
 
             services.AddSingleton<IEventConsumer>(
-                provider =>
-                    provider.GetRequiredService<
-                        InMemoryEventBus>());
+                provider => provider.GetRequiredService<InMemoryEventBus>());
 
             services.AddHostedService<OrderEventWorker>();
             services.AddHostedService<OutboxPublisher>();
@@ -79,60 +59,31 @@ public static class DependencyInjection
             return services;
         }
 
-        // ====================================================
-        // Azure Service Bus production path
-        // ====================================================
+        var serviceBusClient = new ServiceBusClient(
+            serviceBusNamespace,
+            new DefaultAzureCredential());
 
-        var serviceBusClient =
-            new ServiceBusClient(
-                serviceBusNamespace,
-                new DefaultAzureCredential());
+        services.AddSingleton(serviceBusClient);
 
-        services.AddSingleton(
-            serviceBusClient);
+        var sender = serviceBusClient.CreateSender(queueName);
+        services.AddSingleton(sender);
 
-        var sender =
-            serviceBusClient.CreateSender(
-                queueName);
+        services.AddSingleton<IEventBus, AzureServiceBusEventBus>();
 
-        services.AddSingleton(
-            sender);
+        var processor = serviceBusClient.CreateProcessor(
+            queueName,
+            new ServiceBusProcessorOptions
+            {
+                AutoCompleteMessages = false,
+                ReceiveMode = ServiceBusReceiveMode.PeekLock,
+                MaxConcurrentCalls = 1,
+                MaxAutoLockRenewalDuration = TimeSpan.FromMinutes(5)
+            });
 
-        services.AddSingleton<
-            IEventBus,
-            AzureServiceBusEventBus>();
+        services.AddSingleton(processor);
 
-        var processor =
-            serviceBusClient.CreateProcessor(
-                queueName,
-                new ServiceBusProcessorOptions
-                {
-                    // Settlement is deliberately owned by
-                    // AzureServiceBusOrderProcessor.
-                    AutoCompleteMessages = false,
-
-                    ReceiveMode =
-                        ServiceBusReceiveMode.PeekLock,
-
-                    // Keep processing deterministic initially.
-                    // This can be increased after measuring
-                    // throughput and DB contention.
-                    MaxConcurrentCalls = 1,
-
-                    // Allow long-running handlers to retain
-                    // their Peek-Lock while processing.
-                    MaxAutoLockRenewalDuration =
-                        TimeSpan.FromMinutes(5)
-                });
-
-        services.AddSingleton(
-            processor);
-
-        services.AddHostedService<
-            AzureServiceBusOrderProcessor>();
-
-        services.AddHostedService<
-            OutboxPublisher>();
+        services.AddHostedService<AzureServiceBusOrderProcessor>();
+        services.AddHostedService<OutboxPublisher>();
 
         return services;
     }
